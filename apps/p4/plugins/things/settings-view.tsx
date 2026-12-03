@@ -3,16 +3,15 @@
 // list). A workspace: General (its name with Rename and Opens with where its parent gives them, Archive where the
 // parent gives Link: archived, it is unreadable until restored from its parent's archive), What is here, Who is here,
 // Who may. A thing as seen from the workspace it is linked in or comes down to: its name; linked there, Rename, Opens
-// with and, unless fixed, Remove or Delete by `onlyHere` (with `expect`); from above, its Hide switch and where it
-// comes from; then its kind's Settings part, then Who may. A bare row shows Who may only (a Manage ticks holder's).
+// with and, unless fixed, Remove or Delete by `onlyHere` (with `expect`), a fixed one a line saying why it has none
+// (worded by its workspace kind); from above, its Hide switch and where it comes from; then its kind's Settings part,
+// then Who may. A bare row shows Who may only (a Manage ticks holder's).
 
 import {
 	Button,
 	Collapsible,
 	Dropdown,
-	Field,
 	Heading,
-	Input,
 	SelectionControlAndLabel,
 	Stack,
 	Switch,
@@ -22,6 +21,7 @@ import { type Context, type WithTicks, type Workspace, withTicks } from "@earend
 import {
 	ChevronRightIcon,
 	FromLabel,
+	LockIcon,
 	type SettingsTarget,
 	ShareAndTicks,
 	SheetFrame,
@@ -32,6 +32,7 @@ import {
 	useMessageText,
 	useNames,
 	useNarrowViewport,
+	useRegistry,
 	useViewChoices,
 	useViewHost,
 	useWatch,
@@ -44,7 +45,9 @@ import { ActionError } from "./action-error.tsx";
 import { useDialog } from "./dialog.ts";
 import { page } from "./page-messages.ts";
 import styles from "./page-parts.module.css";
+import { RenameField } from "./rename-field.tsx";
 import { messageOf } from "./texts.ts";
+import { WorkspacePages } from "./thing-page.ts";
 
 /** The Settings view of `target`. */
 export function Settings({ target }: { readonly target: SettingsTarget }) {
@@ -65,8 +68,9 @@ function WorkspaceSettings({ workspace, narrow }: { readonly workspace: string; 
 	const { t } = useMessages(page);
 	const held = useWorkspace(workspace);
 	const info = useWatch(held.kind === "ready" ? held.ref.info : undefined);
-	const parent = info?.parent?.kind === "above" ? info.parent.workspace : undefined;
-	if (info === undefined) return null;
+	// An inert holder has no settings (nothing here is theirs to change).
+	if (info?.present !== true) return null;
+	const parent = info.parent ?? undefined;
 	return (
 		<>
 			<Section first marker="general" narrow={narrow} title={t("general")}>
@@ -121,7 +125,7 @@ function ThingSettings({
 	return (
 		<>
 			<Section first marker="general" narrow={narrow} title={t("general")}>
-				{row.from.kind === "here" ? (
+				{row.from === null ? (
 					<>
 						<General
 							kind={row.kind}
@@ -130,7 +134,9 @@ function ThingSettings({
 							target={{ kind: "thing", workspace, thing }}
 							view={row.view}
 						/>
-						{row.fixed ? null : (
+						{row.fixed ? (
+							<FixedLine workspace={workspace} />
+						) : (
 							<Unlink
 								name={names.thing(row.kind, row.name)}
 								onlyHere={row.onlyHere}
@@ -142,7 +148,7 @@ function ThingSettings({
 				) : (
 					<Stack gap="small">
 						<Heading level={4}>{names.thing(row.kind, row.name)}</Heading>
-						<FromLabel origin={row.from} />
+						<FromLabel from={row.from} />
 						{hide === undefined ? null : (
 							<SelectionControlAndLabel
 								control={
@@ -165,6 +171,27 @@ function ThingSettings({
 			</Section>
 			{whoMay}
 		</>
+	);
+}
+
+/**
+ * Why a fixed thing has no Remove, Delete or Move (target §8, "Things a workspace is made with"): one line under its
+ * name, worded by the kind of `workspace`, the workspace it belongs to (`workspacePage`'s `fixedLine`), else the things
+ * layer's generic one; nothing until that kind is known, so the line never changes its words.
+ */
+function FixedLine({ workspace }: { readonly workspace: string }) {
+	const { t } = useMessages(page);
+	const text = useMessageText();
+	const pages = useRegistry(WorkspacePages);
+	const held = useWorkspace(workspace);
+	const info = useWatch(held.kind === "ready" ? held.ref.info : undefined);
+	if (info === undefined || pages === undefined) return null;
+	const line = pages.get(info.kind)?.value.fixedLine;
+	return (
+		<Text className={styles.fixed} data-things-fixed-line={info.kind}>
+			<LockIcon size={16} />
+			{line === undefined ? t("fixedLine") : text(line)}
+		</Text>
 	);
 }
 
@@ -241,7 +268,8 @@ function GeneralOf({ parent, ...props }: GeneralProps & { readonly parent: strin
 
 /**
  * General as shown; Opens with offers the views the page offers for `target` (its View menu's, Settings aside): a
- * workspace's all-workspace views, its kind's own and its inherited app; a thing's kind's and interface's.
+ * workspace's kind's own views, the all-workspace views offered on its kind and those on every kind; a thing's kind's
+ * and interface's.
  */
 function GeneralView({
 	name,
@@ -270,7 +298,6 @@ function GeneralView({
 	const choices = (useViewChoices(target, "page") ?? []).flatMap((choice) => (choice.kind === "view" ? [choice] : []));
 	const text = useMessageText();
 	const action = useAction();
-	const [draft, setDraft] = useState<string | undefined>(undefined);
 	const shown = names.thing(kind, name);
 	return (
 		<Stack data-things-general={parentHeld ? "held" : "loading"} gap="small">
@@ -279,29 +306,7 @@ function GeneralView({
 					{shown}
 				</Heading>
 			) : (
-				<Stack align="end" direction="row" gap="small" wrap="wrap">
-					<Field.Root>
-						<Field.Label>{t("name")}</Field.Label>
-						<Input
-							data-things-rename-input=""
-							onValueChange={(value: string) => setDraft(value)}
-							value={draft ?? name}
-						/>
-					</Field.Root>
-					<Button
-						data-things-rename=""
-						disabled={draft === undefined || draft.trim() === "" || draft.trim() === name || action.pending}
-						hierarchy="secondary"
-						onClick={() =>
-							action.run(async (ctx) => {
-								await renamed(rename, (draft ?? name).trim(), ctx);
-								setDraft(undefined);
-							})
-						}
-					>
-						{t("rename")}
-					</Button>
-				</Stack>
+				<RenameField name={name} onRename={(next, ctx) => renamed(rename, next, ctx)} />
 			)}
 			{rename === undefined || choices.length === 0 ? null : (
 				<Dropdown.Root

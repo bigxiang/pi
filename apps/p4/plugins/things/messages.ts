@@ -15,13 +15,14 @@ export const messages = defineMessages("things", {
 		// A denied target names nothing: no name, kind or icon of it reaches the page (the hidden-names rule).
 		notAvailable: "Not available",
 		noView: "Nothing here shows this yet.",
-		// A screen names a World view no plugin registers now (its plugin uninstalled, or not yet loaded).
-		worldViewUnknown: "This list isn't available.",
-		worldViewOwners: "Only an owner may see this list.",
+		// A screen names a Selection no plugin registers now (its plugin uninstalled, or not yet loaded).
+		selectionUnknown: "This list isn't available.",
+		selectionOwners: "Only an owner may see this list.",
 		catchingUp: "This was just updated. Try again in a moment.",
 		tickNotFor: (tick: string, party: string) => `${tick} cannot be given to ${party}.`,
 		// No workspace named: the person may not be present where the thing is linked (decision 96).
 		belowLink: "Ticks are given where this is linked; here they can only be taken away.",
+		tickPresent: "Present",
 		tickMake: "Make",
 		tickLink: "Link",
 		tickHide: "Hide",
@@ -45,6 +46,10 @@ export const messages = defineMessages("things", {
 		restoreFromNearest: "Restore this from the nearest workspace above it that isn't archived.",
 		mayNotMove: "To move this you need Link here and where it is now.",
 		makeRefused: "This could not be made: something changed meanwhile. Try again.",
+		fixedHereOnly: "This belongs to its workspace: it can't be linked anywhere else.",
+		fixedStays: "This belongs to its workspace: it can't be removed or moved.",
+		requirementLost: "This could not be made: something it needs is no longer available to you. Try again.",
+		modelNotOffered: "This could not be made: its model is not offered here any more. Choose another.",
 		aThing: "A thing",
 		workspaces: "Workspaces",
 		pi: "Pi",

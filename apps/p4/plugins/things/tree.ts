@@ -52,6 +52,13 @@ export type Made = {
 	readonly view: string;
 	/** A workspace's: whether things from above show at first, from `making`'s answer (its kind's when left out). */
 	readonly showsThings?: boolean;
+	/** A workspace's: whether people from above show at first, from `making`'s answer (its kind's when left out). */
+	readonly showsPeople?: boolean;
+	/**
+	 * A thing's: whether it is a fixed thing of the workspace it is made in (target §8, "Things a workspace is made
+	 * with").
+	 */
+	readonly fixed: boolean;
 	/** The plugin of its kind: the source of what the make puts in. */
 	readonly plugin: string;
 };
@@ -115,8 +122,8 @@ export class TreeWrites {
 	}
 
 	/**
-	 * Thing `made` linked in its workspace: its row (link count 1), the link with the kind's default
-	 * grants but those `without` names, every tick fitting its maker (decision 90).
+	 * Thing `made` linked in its workspace: its row (link count 1, marked when it is a fixed thing), the link with the
+	 * kind's default grants but those `without` names, every tick fitting its maker (decision 90).
 	 */
 	async make(tx: Tx, made: Made): Promise<null> {
 		const item = this.#kinds.kind(made.kind);
@@ -148,7 +155,7 @@ export class TreeWrites {
 		const workspace = made.thing;
 		this.#putWorkspace(tx, { ...made, workspace }, above, {
 			showsThings: made.showsThings ?? data.showsThings ?? true,
-			showsPeople: data.showsPeople ?? true,
+			showsPeople: made.showsPeople ?? data.showsPeople ?? true,
 		});
 		const maker = makerParty(made.by);
 		if (maker !== undefined) {
@@ -277,9 +284,10 @@ export class TreeWrites {
 	}
 
 	/**
-	 * Unlinks `thing` and what `workspace` wrote for it; with its last link the thing goes. `expect` is what a person
-	 * confirmed (target §8): `remove` on what is the thing's last link now is refused (`lastLink`); `delete` with another
-	 * link only removes this one. Answers which happened (`removed` when nothing was linked there).
+	 * Unlinks `thing` and what `workspace` wrote for it; with its last link the thing goes. A fixed thing is refused
+	 * (`fixedStays`), for every caller. `expect` is what a person confirmed (target §8): `remove` on what is the thing's
+	 * last link now is refused (`lastLink`); `delete` with another link only removes this one. Answers which happened
+	 * (`removed` when nothing was linked there).
 	 */
 	async unlink(
 		tx: Tx,
@@ -288,6 +296,8 @@ export class TreeWrites {
 	): Promise<Unlinked> {
 		const link = await tx.get(this.#t.links, { workspace, thing });
 		if (link === undefined) return REMOVED;
+		// Its own row, read where its link is: the caches leave out a thing an archive holds, its mark with it.
+		if ((await tx.get(this.#t.things, { thing }))!.fixed) throw fixedStays(thing);
 		const last = await this.#linkedOnlyIn(tx, workspace, thing);
 		if (last && expect === "remove") throw lastLink(thing);
 		const archived = last ? undefined : await this.#archivedOnlyElsewhere(tx, workspace, thing);
@@ -460,6 +470,19 @@ export class TreeWrites {
 		return lineOf(this.#c, workspace).kind === "live";
 	}
 
+	/**
+	 * Whether `workspace` is one of `cut` (workspaces whose lines a removal just cut) or below one, as the store's
+	 * caches have it: a keyed walk up its path, which ends at the first missing line (a cut one's, or none).
+	 */
+	isUnder(workspace: string, cut: ReadonlySet<string>): boolean {
+		for (let at = workspace; at !== ""; ) {
+			const line = this.#c.workspaces.get({ workspace: at });
+			if (line === undefined) return cut.has(at);
+			at = line.parent;
+		}
+		return false;
+	}
+
 	/** Throws (`invalid`) unless `workspace` and every workspace on its path exist (`mustBeLive`, the store's caches). */
 	mustBeWorkspace(workspace: string): void {
 		mustBeLive(this.#c, workspace);
@@ -505,7 +528,7 @@ export class TreeWrites {
 	/** Puts a new thing's row: link count `links`. */
 	#putThing(
 		tx: Tx,
-		{ thing, kind, name, by, view }: Pick<Made, "thing" | "kind" | "name" | "by" | "view">,
+		{ thing, kind, name, by, view, fixed }: Pick<Made, "thing" | "kind" | "name" | "by" | "view" | "fixed">,
 		links: number,
 	): void {
 		const now = Date.now();
@@ -518,7 +541,7 @@ export class TreeWrites {
 			madeByKey: sourceKey(by),
 			madeAt: now,
 			linkCount: links,
-			fixed: false,
+			fixed,
 			...newFacts(now),
 		});
 	}
@@ -668,14 +691,21 @@ export function liveBelowRefusal(c: Reads, parent: string, workspace: string): v
 
 /**
  * Throws why `thing` may not be linked in `workspace` (`TreeWrites.link`'s check): no such thing, no live workspace, a
- * one-workspace kind linked elsewhere, a second nearest-stacking thing here; linked here already is no refusal.
+ * fixed thing (linked in its workspace only: `fixedHereOnly`), a one-workspace kind linked elsewhere, a second
+ * nearest-stacking thing here; linked here already is no refusal.
  */
 export function linkRefusal(c: Reads, kinds: TreeKinds, { workspace, thing }: LinkArgs): void {
 	const row = c.things.get({ thing });
 	if (row === undefined) throw invalid("args", `things: no thing ${thing}`);
-	const item = kinds.kind(row.kind);
 	mustBeLive(c, workspace);
 	if (c.links.get({ workspace, thing }) !== undefined) return;
+	// Being fixed is the thing's own, whether its kind is served now or not.
+	if (row.fixed) {
+		throw invalid("args", `things: ${thing} is fixed in its workspace`, {
+			message: messages.message("fixedHereOnly"),
+		});
+	}
+	const item = kinds.kind(row.kind);
 	if (item.value.workspaces === "one" && row.linkCount > 0) {
 		throw invalid("args", `things: a ${row.kind} is linked in one workspace only`);
 	}
@@ -683,8 +713,8 @@ export function linkRefusal(c: Reads, kinds: TreeKinds, { workspace, thing }: Li
 }
 
 /**
- * Throws why `thing` may not move from `from` to `workspace` (`TreeWrites.move`'s check): not linked at `from`, no
- * live workspace, linked there already, a second nearest-stacking thing there.
+ * Throws why `thing` may not move from `from` to `workspace` (`TreeWrites.move`'s check): not linked at `from`, a fixed
+ * thing (`fixedStays`), no live workspace, linked there already, a second nearest-stacking thing there.
  */
 export function moveRefusal(c: Reads, kinds: TreeKinds, { workspace, from, thing }: MoveArgs): void {
 	const row = c.things.get({ thing });
@@ -693,6 +723,7 @@ export function moveRefusal(c: Reads, kinds: TreeKinds, { workspace, from, thing
 			message: messages.message("notLinkedHere"),
 		});
 	}
+	if (row.fixed) throw fixedStays(thing);
 	mustBeLive(c, workspace);
 	if (c.links.get({ workspace, thing }) !== undefined) {
 		throw invalid("args", `things: ${thing} is linked in ${workspace} already`);
@@ -710,6 +741,11 @@ export function putPartyRefusal(c: Reads, { workspace, party }: { readonly works
 	}
 	mustBeLive(c, workspace);
 	placeParty(c, workspace, party);
+}
+
+/** The refusal of an unlink or a move of a fixed thing (target §8, "Things a workspace is made with"). */
+function fixedStays(thing: string): Error {
+	return invalid("args", `things: ${thing} is fixed in its workspace`, { message: messages.message("fixedStays") });
 }
 
 /** What a link asks for. */

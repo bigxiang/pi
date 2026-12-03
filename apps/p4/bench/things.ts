@@ -10,24 +10,25 @@
 //   Chord's own" is measured against;
 // - `p3` (`--app p3`, recording the same names where it has the measure): main's things plugin
 //   (`support/things-p3-side.ts`), driven, not edited.
-// Heap and times run with no-op telemetry (the in-memory recorder keeps a record per add, a false leak); counted
-// work (reads, the write's wait, commit and adopt) runs once more per side with the recorder, apart. After the seed the
+// Heap and times run with no-op telemetry (the in-memory recorder keeps a record per add, a false leak); counted work
+// (reads, the write's wait, commit and adopt) runs once more per side with the recorder, apart. After the seed the
 // things plugin is reloaded, so the holds start cold. Measured: the heap per held thing; the holds' start and the
 // index's reads for them; one worker's holds starting (its first question cold); a change at the root reaching the last
 // of its agent holders, and one at a leaf; a plain workspace made by server code; a removal's first commit; a source's
-// cleanup with 50 persons it made; on p4 also a rename reaching 1,000 holders (reads and time), a link elsewhere
-// (the linked workspace read again, its join bringing the new `linkCount`: no keyed read, only that workspace's views
-// asked); the picker of a person in Pi holding Manage people there and the owner's (on p4 its list held and read
-// to its end: the offer computed whole), a leaf commit while that person holds 15 groups (their views asked by it), and a leaf commit asking 30 group views that all look at it; and on
-// p4 a kind implementing an interface (ERNDL-1346): the heap per holder of a remote device (1,000 session agents
-// holding one) beside the same holds of a plain kind with the device's merged members and ticks
-// (`bench.device-twin`), and the remote device's plugin uninstalled and reinstalled with 100 holders of a remote
-// device and 100 of the local one (another kind of the interface): the time to the last holder, the re-admissions (100
-// and none each way), and the heap over 100 such rounds (after 100 to warm up) beside 100 pairs of plain reloads of the
-// plugin (installed throughout); and on p4 the workspace kinds' rows (ERNDL-1246, ERNDL-1346): a new session to its
-// commit and to `made` done, a team with 400 sessions below archived and restored with 100 `Workspace` holders below,
-// `Things.archivedOf` over the 2,000 sessions, the own answer per call at each depth, a workspace kind installed and
-// removed with those 100 holders offered it.
+// cleanup with 50 persons it made; on p4 also a rename reaching 1,000 holders (reads and time), a link elsewhere (the
+// linked workspace read again, its join bringing the new `linkCount`: no keyed read, only that workspace's views
+// asked); the picker of a person in Pi holding Manage people there and the owner's (on p4 its list held and read to its
+// end: the offer computed whole), a leaf commit while that person holds 15 groups (their views asked by it), and a leaf
+// commit asking 30 group views that all look at it; and on p4 a kind implementing an interface (ERNDL-1346): the heap
+// per holder of a remote device (1,000 session agents holding one) beside the same holds of a plain kind with the
+// device's merged members and ticks (`bench.device-twin`), and the remote device's plugin uninstalled and reinstalled
+// with 100 holders of a remote device and 100 of the local one (another kind of the interface): the time to the last
+// holder, the re-admissions (100 and none each way), and the heap over 100 such rounds (after 100 to warm up) beside
+// 100 pairs of plain reloads of the plugin (installed throughout); and on p4 the workspace kinds' rows (ERNDL-1246,
+// ERNDL-1346, ERNDL-1249): a new session with its fixed board and one without fixed things, each to its commit, a team
+// with 400 sessions below archived and restored with 100 `Workspace` holders below, `Things.archivedOf` over the 2,000
+// sessions, the own answer per call at each depth, a workspace kind installed and removed with those 100 holders
+// offered it.
 // Every number is recorded in the result format (`support/result.ts`, performance.md "A bench and the result format"):
 // a run's samples (a measure repeated within a run) and each run's single readings make a metric's samples; counted
 // work comes from the one recorded run. Run from apps/p4 with Node 26, through heavy.sh bench (or `bench:compare`):
@@ -248,8 +249,8 @@ const METRICS: readonly MetricOf[] = [
 	},
 	{ key: "kindRoundHeapKiB", name: "heap per uninstall and reinstall round", unit: "KiB", threshold: PER_ROUND },
 	{ key: "kindTwoReloadsHeapKiB", name: "heap per two plain reloads", unit: "KiB", threshold: PER_ROUND },
-	{ key: "newSessionCommitMs", name: "a new session: to its commit", unit: "ms" },
-	{ key: "newSessionMadeMs", name: "a new session: to its made", unit: "ms" },
+	{ key: "newSessionCommitMs", name: "a new session with its fixed board: to its commit", unit: "ms" },
+	{ key: "newBareSessionCommitMs", name: "a new session without fixed things: to its commit", unit: "ms" },
 	{ key: "archiveCommitMs", name: "a team archived or restored: the commit", unit: "ms" },
 	{ key: "archiveLastMs", name: "a team archived or restored: to its last Workspace holder", unit: "ms" },
 	{ key: "archiveAttempts", name: "a team archived or restored: objects built", unit: "count", recorded: true },
@@ -413,8 +414,22 @@ const TWIN = {
 	),
 };
 
-/** A session's shape (target §9, ERNDL-1246): a leaf with its named agent party, whose `made` makes one board in it. */
+/**
+ * A session's shape (target §8, §9): a leaf with its named agent party, made with one fixed board (as a session with
+ * its agent thing), in its own commit.
+ */
 const BenchSession = defineWorkspace("bench.session", {
+	leaf: true,
+	agent: true,
+	makers: "anyone",
+	input: obj({}),
+});
+
+/**
+ * The same shape, its `making` naming no thing: both sides pay the workspace's `making` and its job, so what the
+ * fixed board adds to the commit is the difference.
+ */
+const BenchBareSession = defineWorkspace("bench.bare-session", {
 	leaf: true,
 	agent: true,
 	makers: "anyone",
@@ -428,27 +443,12 @@ const BenchArea = defineWorkspace("bench.area", {
 	input: obj({}),
 });
 
-/** Each made session's `made` done, by its id (made by whichever side asks first: the make or its `made`). */
-const sessionsMade = new Map<string, PromiseWithResolvers<void>>();
-
-/** The promise of session `id`'s `made` (see `sessionsMade`). */
-function sessionMade(id: string): PromiseWithResolvers<void> {
-	let made = sessionsMade.get(id);
-	if (made === undefined) {
-		made = Promise.withResolvers<void>();
-		sessionsMade.set(id, made);
-	}
-	return made;
-}
-
-/** The session kind's server side: its `made` makes one board in the new session. */
+/** The session kinds' server side: a session's `making` names its fixed board; the bare one's names none. */
 const sessionFacet = defineFacet((host) => {
 	workspaceServer(host, BenchSession, {
-		made: async ({ workspace, by }, ctx) => {
-			await (await ctx.get(Things, {})).make({ kind: Board.name, name: "seed", workspace, input: {}, by }, ctx);
-			sessionMade(workspace).resolve();
-		},
+		making: async () => ({ things: [{ kind: Board, name: "seed", input: {}, fixed: true }] }),
 	});
+	workspaceServer(host, BenchBareSession, { making: async () => ({ things: [] }) });
 });
 
 /** The further workspace kind's plugin (`installed: false`: as after its removal). */
@@ -605,14 +605,13 @@ async function clientOf(server: Host<P4Principal>, principal: P4Principal): Prom
 	return client;
 }
 
-/** How many parties p4's picker (`PickerList`) offers `person` in `workspace`: held from a client, read to its end. */
+/** How many parties p4's picker (`PickerList`) offers `person` in `workspace`: held from a client, whole. */
 async function pickerOffered(server: Host<P4Principal>, workspace: string, person: string): Promise<number> {
 	const client = await clientOf(server, { kind: "person", id: person, name: person });
-	const ref = client.hold(PickerList, { workspace, view: "bench", purpose: "people" }, context);
+	const ref = client.hold(PickerList, { workspace, purpose: "people" }, context);
 	const watch = await ref.list.watch(context);
 	watch.start(async () => {});
 	await until(ref.list, (list) => list !== undefined, context);
-	while (ref.list.value.moreAfter) await ref.more(context);
 	const offered = ref.list.value.rows.length;
 	await watch.stop();
 	ref.release();
@@ -940,7 +939,9 @@ async function bigGroup(side: BenchSide): Promise<Samples> {
 	const watch = await ref.members.watch(context);
 	watch.start(async () => {});
 	await until(ref.members, (members) => members !== undefined && members.rows.length > 0, context);
-	while (ref.members.value.moreAfter) await ref.more(context);
+	// p4's members come whole; p3's come a page at a time (`more`).
+	const paged = ref as never as { readonly more?: (ctx: typeof context) => Promise<null> };
+	while (ref.members.value.moreAfter && paged.more !== undefined) await paged.more(context);
 	const times: number[] = [];
 	for (let i = 0; i < 10; i++) {
 		const person = await side.person(`late ${i}`, BY);
@@ -1063,13 +1064,13 @@ async function implementingHolds(
 }
 
 /**
- * The workspace kinds' rows (p4, ERNDL-1246), medians: a new session (a leaf kind with its agent party whose `made`
- * makes one board) to its commit and to `made` done; a team with 400 sessions below archived and restored, to the
- * commit and to the last of 100 session workers' `Workspace` holds denied (archived: no workspace of anyone's) or let
- * in again (restored), with the objects built meanwhile (the holders' again at each restore); `Things.archivedOf` over
- * the 2,000 sessions, cold and warm;
- * the own answer (with `info.app`'s walk up) per call at each depth; a workspace kind installed and removed with
- * those 100 holders offered it: to the last holder's `makes`, the views asked and the objects built.
+ * The workspace kinds' rows (p4, ERNDL-1246, ERNDL-1249), medians: a new session (a leaf kind with its agent party)
+ * with its fixed board and one without fixed things, each to its commit; a team with 400 sessions below archived and
+ * restored, to the commit and to the last of 100 session workers' `Workspace` holds denied (archived: no workspace of
+ * anyone's) or let in again (restored), with the objects built meanwhile (the holders' again at each restore);
+ * `Things.archivedOf` over the 2,000 sessions, cold and warm; the own answer per call at each depth; a workspace kind
+ * installed and removed with those 100 holders offered it: to the last holder's `makes`, the views asked and the objects
+ * built.
  */
 async function workspaceRows(
 	side: BenchSide,
@@ -1084,18 +1085,20 @@ async function workspaceRows(
 	const org = await side.parentOf(team);
 	const by: Source = { kind: "person", person: persons[0]! };
 	const commits: number[] = [];
-	const mades: number[] = [];
+	const bares: number[] = [];
 	for (let round = 0; round < 20; round++) {
-		const t0 = performance.now();
-		const id = await store.makeWorkspace(
-			{ kind: BenchSession.name, workspace: project, name: "s", input: {}, by },
-			context,
-		);
-		commits.push(performance.now() - t0);
-		await sessionMade(id).promise;
-		mades.push(performance.now() - t0);
-		sessionsMade.delete(id);
-		await side.removeWorkspace(id);
+		for (const [kind, times] of [
+			[BenchSession, commits],
+			[BenchBareSession, bares],
+		] as const) {
+			const t0 = performance.now();
+			const id = await store.makeWorkspace(
+				{ kind: kind.name, workspace: project, name: "s", input: {}, by },
+				context,
+			);
+			times.push(performance.now() - t0);
+			await side.removeWorkspace(id);
+		}
 	}
 	// 100 of the team's 400 sessions held by their workers, as `Workspace`, until released.
 	const release = Promise.withResolvers<void>();
@@ -1142,7 +1145,7 @@ async function workspaceRows(
 		warm.push(performance.now() - w0);
 	}
 	things.release();
-	// The own answer at each depth (Org 1 to a session 4), warm: `info.app` walks up the loaded path.
+	// The own answer at each depth (Org 1 to a session 4), warm: the access walk up the loaded path.
 	const perDepth: Samples = {};
 	for (const [depth, workspace] of [org, team, project, sessions[0]!.id].entries()) {
 		await store.answerOf({ workspace, thing: workspace, caller: "server" }, context);
@@ -1170,7 +1173,8 @@ async function workspaceRows(
 		const t0 = performance.now();
 		await area(installed);
 		for (const space of spaces) {
-			await until(space.makes, (makes) => mayMake(makes, BenchArea) === installed, context);
+			// Held by a person present there: `present` gives `makes`.
+			await until(space.makes!, (makes) => mayMake(makes, BenchArea) === installed, context);
 		}
 		flips.push(performance.now() - t0);
 	}
@@ -1179,7 +1183,7 @@ async function workspaceRows(
 	store.release();
 	return {
 		newSessionCommitMs: commits,
-		newSessionMadeMs: mades,
+		newBareSessionCommitMs: bares,
 		archiveHolders: spaces.length,
 		archiveCommitMs: archiveCommits,
 		archiveLastMs: archiveLasts,

@@ -5,8 +5,10 @@
 // only its Hide switch and where it comes from, a bare row with Who may only; sections collapsible, by the viewport:
 // all open on a desktop, only General on a phone, from the first render (every section ever opened recorded), a closed
 // one holding nothing (counted from the frames the page sends: no list held, and one object per section shown),
-// following the viewport across 48rem; every role at both widths, light and dark. Skipped without `P4_BROWSER_TESTS=1`
-// and `CHROMIUM_BIN`.
+// following the viewport across 48rem; every role at both widths, light and dark; a fixed thing (made in its
+// workspace's own commit) with Rename and no Remove or Delete though linked only there, the line under its name worded
+// by its workspace kind (or the things layer's), the lock on its row, at both widths, light and dark. Skipped without
+// `P4_BROWSER_TESTS=1` and `CHROMIUM_BIN`.
 
 import assert from "node:assert/strict";
 import { join } from "node:path";
@@ -19,6 +21,9 @@ import { attributeValues, LOOKS, onEveryPage, type PageWorld, pageWorld, recordA
 import { paging } from "./test-app-page.ts";
 
 const BY = { kind: "plugin", plugin: "test" } as const;
+
+/** The components probe the page tests load (`pageWorld`'s default). */
+const THINGS_PROBE = ["test/plugins/things-probe"];
 
 /** Puts the page's person into Pi too, with `ticks` there (Team's parent's). */
 const inPi = (w: PageWorld, ticks: readonly string[]) =>
@@ -65,12 +70,12 @@ describe("the Settings view", { skip: BROWSER_SKIP }, () => {
 		}
 	});
 
-	it("a workspace's Opens with offers its kind's views, the all-workspace views and its inherited app; a choice sets it on the parent", async () => {
-		await paging("anna", async (page, { A, C }, writes) => {
+	it("a workspace's Opens with offers its kind's views, those offered on its kind and the all-workspace views; a choice sets it on the parent", async () => {
+		await paging("anna", async (page, { pi, A, C }, writes) => {
 			await writes.tick(A, "rename");
-			await page.open(`/w/${C}/settings`);
+			await page.open(`/w/${pi}/${A}/${C}/settings`);
 			await page.browser.click("[data-things-opens-with]");
-			for (const view of ["test-app.child", "test-app.wide", "test-app.app"])
+			for (const view of ["test-app.child", "test-app.kids", "test-app.wide"])
 				await page.browser.wait(`document.querySelector('[data-things-view="${view}"]') !== null`);
 			await page.browser.click(`[data-things-view="test-app.child"]`);
 			const chosen = async () =>
@@ -93,7 +98,7 @@ describe("the Settings view", { skip: BROWSER_SKIP }, () => {
 			await w.shows("[data-things-opens-with]");
 			await w.page.browser.click(`[data-things-unlink="delete"]`);
 			await w.page.browser.click("[data-things-confirm-yes]");
-			await w.page.browser.wait(`location.pathname === "/w/${w.team}/settings"`);
+			await w.page.browser.wait(`location.pathname === "/w/${w.pi}/${w.team}/settings"`);
 			const gone = await w.store(
 				async (store, ctx) => (await store.things.one.page({ thing: plan }, 1, ctx)).items.length,
 			);
@@ -104,7 +109,6 @@ describe("the Settings view", { skip: BROWSER_SKIP }, () => {
 		}
 	});
 
-	// A fixed thing's case (no Remove or Delete) is ERNDL-1249's, which writes the first fixed thing.
 	it("a thing from above has only its Hide switch; a bare row only Who may", async () => {
 		const w = await pageWorld({ ticks: ["rename", "link", "hide"] });
 		try {
@@ -158,6 +162,8 @@ describe("what the Settings view holds (counted from the frames the page sends)"
 				"things.managed-things-list",
 				"things.people-list",
 				"things.who-may",
+				// The workspace itself, and its parent (General's rename and archive are its parent's methods).
+				"things.workspace",
 				"things.workspace",
 			]);
 		} finally {
@@ -186,6 +192,59 @@ describe("what the Settings view holds (counted from the frames the page sends)"
 			await w.close();
 		}
 	});
+});
+
+describe("a fixed thing's Settings", { skip: BROWSER_SKIP }, () => {
+	for (const { viewport, colorScheme } of LOOKS) {
+		const look = `${viewport.phone ? "phone" : "desktop"}, ${colorScheme}`;
+		it(`has Rename and no Remove or Delete though linked only here, its line worded by its workspace kind, a lock on its row (${look})`, async () => {
+			const w = await pageWorld({ plugins: [...THINGS_PROBE, "test/plugins/fixed-probe"], viewport, colorScheme });
+			try {
+				/** A workspace of `kind` in Pi, the page's person in it holding Rename, Link and Hide; and its badge. */
+				const made = (kind: string, name: string) =>
+					w.store(async (store, ctx) => {
+						const workspace = await store.makeWorkspace({ kind, workspace: w.pi, name, input: {}, by: BY }, ctx);
+						await store.putParty({ workspace, party: w.party, source: BY }, ctx);
+						const ticks = ["rename", "link", "hide"].map((tick) => ({
+							workspace,
+							thing: workspace,
+							party: w.party,
+							tick,
+							gives: true,
+						}));
+						await store.setTicks({ source: BY, ticks }, ctx);
+						const [link] = (await store.links.here.page({ workspace }, 1, ctx)).items;
+						return { workspace, badge: link!.thing };
+					});
+				/** Waits until the fixed line reads `text` (it shows once its workspace kind is known). */
+				const lineReads = (text: string) =>
+					w.page.browser.wait(
+						`document.querySelector("[data-things-fixed-line]")?.textContent === ${JSON.stringify(text)}`,
+					);
+				const crew = await made("fixed-probe.crew", "Crew");
+				// Every value the line's marker takes, from the document's start: the line shows only once its workspace
+				// kind is known, never first with the generic words.
+				await recordAttribute(w.page, "data-things-fixed-line");
+				await w.probe("settings-thing", { w: crew.workspace, t: crew.badge });
+				await w.shows("[data-things-rename-input]");
+				await lineReads("Part of this crew: it can't be removed, moved or linked elsewhere.");
+				assert.deepEqual(await attributeValues(w.page, "data-things-fixed-line"), ["fixed-probe.crew"]);
+				assert.ok(await w.gone("[data-things-unlink]"));
+				await w.page.browser.screenshot(join(SHOTS, `settings-fixed-${look.replace(", ", "-")}.png`));
+				// Its row in What is here carries the lock, named.
+				await w.probe("what", { w: crew.workspace });
+				await w.shows(`[data-things-fixed="${crew.badge}"][aria-label="Part of its workspace"]`);
+				// A workspace kind that words no line: the things layer's.
+				const bare = await made("fixed-probe.bare", "Bare");
+				await w.probe("settings-thing", { w: bare.workspace, t: bare.badge });
+				await lineReads("Part of this workspace: it can't be removed, moved or linked elsewhere.");
+				assert.deepEqual(w.page.browser.errors, []);
+				assert.deepEqual(w.page.server.errors, []);
+			} finally {
+				await w.close();
+			}
+		});
+	}
 });
 
 describe("the Settings view's sections by the viewport", { skip: BROWSER_SKIP }, () => {

@@ -5,10 +5,11 @@
 // `access-rules.ts`), and the World follows every commit before the write answers, so a caller's next admission sees
 // it. The World sees the kinds as the snapshot the store installs at each registry change; a check reads the registries
 // now. Each kind's summary in use is judged synchronously (`summaries.ts`). Effects come after the commit: the
-// `deleted` hooks of what it removed (`lifecycle.ts`), the sign-ins of the persons it removed (`sign-outs.ts`), a
-// kind's one thing made again (`one.ts`). Pi and the machine owner's person are made at the first start. The writes
-// themselves are the tree's (`tree.ts`), the tick rows' (`ticks.ts`), the people's (`people.ts`), the cleanup's
-// (`cleanup.ts`) and the make path's (`make.ts`); the tables are `tables.ts`'s.
+// `deleted` hooks and secret cleanup of what it removed (`lifecycle.ts`), the sign-ins of the persons it removed
+// (`sign-outs.ts`), a kind's one thing made again (`one.ts`). Pi and the machine owner's person are made at the first
+// start. The writes themselves are the tree's (`tree.ts`), the tick rows' (`ticks.ts`), the people's (`people.ts`),
+// the cleanup's (`cleanup.ts`), Things-owned secrets' (`thing-secrets.ts`) and the make path's (`make.ts`); the tables are
+// `tables.ts`'s.
 
 import {
 	and,
@@ -21,10 +22,10 @@ import {
 	type P4Principal,
 	prefix,
 	query,
-	type Schema,
 	type StoreSelf,
 	type TableItem,
 	type Tx,
+	until,
 } from "@earendil-works/p4/v1";
 import { checkValue, ServerRuntime } from "@earendil-works/p4/v1/server";
 import { ArchiveWrites } from "./archive.ts";
@@ -49,15 +50,18 @@ import {
 	type ArchivedOf,
 	type KindHook,
 	KindHooks,
+	SecretVaultKinds,
+	Selections,
 	SignOuts,
 	ThingInterfaces,
 	ThingKinds,
 	ThingMarks,
+	ThingSecretCleanup,
 	ThingsStore,
 	WorkspaceKinds,
-	WorldViews,
+	type WorldFacts,
 } from "./contract.server.ts";
-import { WORKSPACE_KIND } from "./contract.ts";
+import { type Attention, managedByOf, WORKSPACE_KIND } from "./contract.ts";
 import type { OwnerHistories } from "./interface.ts";
 import { InviteWrites, inviteRefusal, makeCheck, refusedRedemption } from "./invites.ts";
 import { incarnationOf, untilRegistrationChange } from "./jobs.ts";
@@ -67,9 +71,10 @@ import { type DeleteOf, type RetireArgs, serveLifecycle } from "./lifecycle.ts";
 import { type Kinds, kindsLookupOf } from "./lookup.ts";
 import { type MakeStore, make } from "./make.ts";
 import { catalogOf } from "./makes.ts";
+import { modelOffered } from "./model-offered.ts";
 import { MarkWrites } from "./my-marks.ts";
 import { OneSeeding } from "./one.ts";
-import { type MadeNow, PendingMakesRun } from "./pending-makes.ts";
+import { type MadeAs, type MadeNow, PendingMakesRun } from "./pending-makes.ts";
 import {
 	addToGroupRefusal,
 	GroupColumns,
@@ -95,6 +100,7 @@ import {
 	Marks,
 	type Retired,
 	type Retiring,
+	Secrets,
 	Switches,
 	type Tables,
 	ThingColumns,
@@ -103,12 +109,13 @@ import {
 	WorkspaceMembers,
 	Workspaces,
 } from "./tables.ts";
+import { refusedSecretAdd, ThingSecretWrites } from "./thing-secrets.ts";
 import { type MakeTarget, TickWrites } from "./ticks.ts";
 import { linkRefusal, liveBelowRefusal, moveRefusal, putPartyRefusal, type TreeKinds, TreeWrites } from "./tree.ts";
 import { WORKSPACE_ITEM, type WorkspaceKindInfo } from "./workspace.ts";
 import { World } from "./world.ts";
 
-/** The key of the install's default home view's one row (`things.home`). */
+/** The key of the install's default app's one row (`things.home`). */
 const HOME = "home";
 
 /** Serves `ThingsStore` on `host`. */
@@ -118,6 +125,7 @@ export function serveStore(host: FacetHost<P4Principal>): void {
 			things: self.table(Things),
 			workspaces: self.table(Workspaces),
 			links: self.table(Links),
+			secrets: self.table(Secrets),
 			workspaceMembers: self.table(WorkspaceMembers),
 			switches: self.table(Switches),
 			ticks: self.table(TickRows),
@@ -129,6 +137,8 @@ export function serveStore(host: FacetHost<P4Principal>): void {
 		};
 		const kinds = self.registry(ThingKinds);
 		const hooks = self.registry(KindHooks);
+		const secretCleanup = self.registry(ThingSecretCleanup);
+		const secretVaultKinds = self.registry(SecretVaultKinds);
 		const workspaceKinds = self.registry(WorkspaceKinds);
 		const interfaces = self.registry(ThingInterfaces);
 		const signOutsRegistry = self.registry(SignOuts);
@@ -167,6 +177,12 @@ export function serveStore(host: FacetHost<P4Principal>): void {
 		};
 		const workspaceKind = (kind: string) => workspaceKinds.value.get(kind)?.value;
 		const cleanup = new Cleanup(t);
+		const thingSecrets = new ThingSecretWrites(
+			t,
+			() => kinds.value,
+			() => secretVaultKinds.value?.() ?? [],
+			(thing) => pendingRun.makingThingKind(thing),
+		);
 		const grants = new TickWrites(t, caches, kindItem, (name) =>
 			makeTargetOf(kindTable(), workspaceKinds.value, interfaces.value, name),
 		);
@@ -176,7 +192,7 @@ export function serveStore(host: FacetHost<P4Principal>): void {
 		const archive = new ArchiveWrites(t, caches, (workspaces, things) => pendingRun.makingIn(workspaces, things));
 		const invites = new InviteWrites(t, caches, tree, people);
 		const marksRegistry = self.registry(ThingMarks);
-		const worldViewsRegistry = self.registry(WorldViews);
+		const selectionsRegistry = self.registry(Selections);
 		const marks = new MarkWrites(t, () => marksRegistry.value);
 		// Each kind's summary in use, judged against the form recorded for the kind.
 		const summaries = new Summaries(caches.forms);
@@ -242,7 +258,7 @@ export function serveStore(host: FacetHost<P4Principal>): void {
 						catalog,
 						marks: () => marksRegistry.value,
 						summaries,
-						worldViews: () => worldViewsRegistry.value,
+						selections: () => selectionsRegistry.value,
 						// At the store's turn: the caches and the World's memos are those of every earlier commit.
 						archived: (source, started) =>
 							self.tx(async (tx) => {
@@ -270,11 +286,15 @@ export function serveStore(host: FacetHost<P4Principal>): void {
 			answer: async (workspace, thing, caller) => world?.answerNow(workspace, thing, caller),
 			group: async (group, caller, observer) => world?.attachGroup(group, caller, observer),
 			rows: async (source, observer) => world?.attachList(source, observer),
-			pick: async (source, after, count) => world?.pick(source, after, count),
+			agents: async (source, after, count) => world?.agents(source, after, count),
 			value: async (source, observer) => world?.attachValue(source, observer),
 			view: async (source, observer) => world?.attachView(source, observer),
 			children: async (source, observer) => world?.attachChildren(source, observer),
-			roots: async (person, observer) => world?.attachRoots(person, observer),
+			descendants: async (source, observer) => world?.attachDescendants(source, observer),
+			onPath: async (workspace, asker, observer) => world?.attachOnPath(workspace, asker, observer),
+			line: async (workspace, observer) => world?.attachLine(workspace, observer),
+			// Asked only once the handle is open: the World exists then.
+			pi: () => world!.pi,
 			archived: async (source, observer) => world?.attachArchived(source, observer),
 		});
 		// The store's own context while it is live: what effects after a commit and a kind's one thing run under.
@@ -291,6 +311,7 @@ export function serveStore(host: FacetHost<P4Principal>): void {
 			const retired: Retired[] = [];
 			const signedOut: string[] = [];
 			const archivedUnder = new Set<string>();
+			const cut = new Set<string>();
 			const result = await self.tx(async (tx) => {
 				if (checked !== undefined) checks.put(tx, checked);
 				const retiring: Retiring = {
@@ -313,13 +334,19 @@ export function serveStore(host: FacetHost<P4Principal>): void {
 				// What runs after the commit, started with it: the removed things' delete hooks, the removals of cut
 				// workspaces, the tellings of cleared ones, the removed persons' sign-outs.
 				for (const row of retired) lifecycle.retireIn(tx, row);
-				for (const cut of changes.cut) removal.removeIn(tx, cut);
+				for (const line of changes.cut) {
+					removal.removeIn(tx, line);
+					cut.add(line.workspace);
+				}
 				for (const workspace of changes.cleared) removal.goneIn(tx, workspace);
 				if (signedOut.length > 0) signOuts.endIn(tx, signedOut);
 				return result;
 			}, ctx);
 			// The archived lists the write changed, which no cache tells: asked now, after its commit.
 			if (archivedUnder.size > 0) world?.archivedChanged(archivedUnder);
+			// A removal's cut ends the `made` of the workspaces it took off their live path: told before it answers.
+			if (cut.size > 0 && live !== undefined)
+				await pendingRun.cut((workspace) => tree.isUnder(workspace, cut), live);
 			// The `made` still pending for what the write removed: aborted, once for all of them.
 			if (retired.length > 0 && live !== undefined) {
 				pendingRun.removed(new Set(retired.map((row) => row.thing)), live);
@@ -351,10 +378,17 @@ export function serveStore(host: FacetHost<P4Principal>): void {
 		const lifecycle = serveLifecycle(self, {
 			hooks,
 			deleteOf: (row) => deleteOf(hooks.value, row),
+			clearThingSecrets: async (thing, ctx) => {
+				const found = await q.secrets.ofThing.page({ thing }, 1, ctx);
+				if (found.items.length === 0) return;
+				const clear = await until(secretCleanup, (now) => now !== undefined, ctx);
+				await clear!(thing, ctx);
+			},
 			incarnation,
 		});
 		const pendingRun = new PendingMakesRun(self, {
 			// A workspace's make stands once its line is there; a thing's once its row is.
+			live: (workspace) => tree.isLive(workspace),
 			exists: async (tx, thing) =>
 				(await tx.get(t.things, { thing })) !== undefined ||
 				(await tx.get(t.workspaces, { workspace: thing })) !== undefined,
@@ -373,6 +407,7 @@ export function serveStore(host: FacetHost<P4Principal>): void {
 			hooks: () => hooks.value,
 			write: (fn, ctx, checked) => write(fn, ctx, checked),
 			makes: async (workspace, caller) => world!.answerNow(workspace, workspace, caller)?.makes ?? [],
+			offered: modelOffered(() => runtime.value.host),
 			tree,
 			pending: pendingRun,
 		};
@@ -415,7 +450,7 @@ export function serveStore(host: FacetHost<P4Principal>): void {
 		});
 		// A mark declared or gone: the views naming marks resolve again.
 		self.on(marksRegistry, () => world?.views.redeclared());
-		self.on(worldViewsRegistry, () => world?.worldViewsChanged());
+		self.on(selectionsRegistry, () => world?.selectionsChanged());
 		// A workspace kind registered or gone: its summary judged, the World's catalog follows it (and resolves its
 		// views again).
 		self.on(workspaceKinds, (_kinds, ctx) => {
@@ -476,9 +511,9 @@ export function serveStore(host: FacetHost<P4Principal>): void {
 			},
 			setSwitch: (args, ctx) => write((tx) => tree.setSwitch(tx, args), ctx),
 			setDefaults: (args, ctx) => write((tx) => tree.setDefaults(tx, args), ctx),
-			setHomeView: ({ view }, ctx) =>
+			setDefaultApp: ({ app }, ctx) =>
 				write(async (tx) => {
-					tx.put(t.home, { mark: HOME, view });
+					tx.put(t.home, { mark: HOME, app });
 					return null;
 				}, ctx),
 			setTicks: ({ source, ticks: rows }, ctx) => write((tx) => grants.setTicks(tx, source, rows), ctx),
@@ -508,6 +543,7 @@ export function serveStore(host: FacetHost<P4Principal>): void {
 				),
 			removeParty: (args, ctx) => write(async (tx) => tree.removeParty(tx, args), ctx),
 			createPerson: (args, ctx) => write((tx) => people.createPerson(tx, args), ctx),
+			renamePerson: (args, ctx) => write((tx) => people.renamePerson(tx, args), ctx),
 			makeGroup: (args, ctx) => write((tx) => people.makeGroup(tx, args), ctx),
 			makeWorkspaceGroup: ({ workspace, name, source }, ctx) =>
 				write(async (tx) => {
@@ -569,6 +605,25 @@ export function serveStore(host: FacetHost<P4Principal>): void {
 				}
 				return write((tx) => facts.set(tx, args, declared), ctx);
 			},
+			factsOf: async ({ rows }, ctx) => {
+				const found: WorldFacts[] = [];
+				for (const row of rows) {
+					// The World's cached lines: live rows only, so an archived or gone one is none.
+					const line = caches.workspaces.get({ workspace: row }) ?? caches.things.get({ thing: row });
+					if (line === undefined) continue;
+					const { touchedAt, attention } = line;
+					// The column holds only what `setFacts` wrote: one of `ATTENTION` (the wire checked it).
+					found.push({
+						row,
+						touchedAt,
+						attention: attention as Attention,
+						summary: summaries.summaryOf(line, ctx),
+					});
+				}
+				return found;
+			},
+			// Pi is made as the store opens (`ensurePi`), before it serves anything, and is never removed.
+			pi: async (_args, ctx) => (await self.tx((tx) => tree.root(tx), ctx))!,
 			setMark: ({ person, workspace, ...args }, ctx) => {
 				// The declaration the set is staged from: its check refuses it if another is declared by its turn.
 				const declared = marks.declared(args.mark);
@@ -577,6 +632,10 @@ export function serveStore(host: FacetHost<P4Principal>): void {
 					structure: () => marks.refusal(args, declared),
 				});
 			},
+			selectSecretVault: (args, ctx) => self.tx((tx) => thingSecrets.selectVault(tx, args), ctx),
+			addSecret: (args, ctx) => self.tx((tx) => thingSecrets.add(tx, args), ctx).catch(refusedSecretAdd),
+			secretIsBound: (args, ctx) => self.tx((tx) => thingSecrets.isBound(tx, args), ctx),
+			removeSecret: ({ tokenHash, thing }, ctx) => self.tx((tx) => thingSecrets.remove(tx, tokenHash, thing), ctx),
 		};
 	});
 }
@@ -608,28 +667,29 @@ async function archivedOf(
 
 /**
  * Whether the `made` hook of what a pending make makes can run now (target §4, §8): `absent` while no plugin registers
- * its kind (its hooks); `unfit` while the code registered can't read the stored input (its `resolved`, else its
- * `input`, refuses it: an upgrade that changed it), so a pending make waits for code that can instead of handing it a
- * value its types don't describe.
+ * its kind (its hooks); for a thing, `unfit` while the code registered can't read the stored input (its `input` refuses
+ * it: an upgrade that changed it), so a pending make waits for code that can instead of handing it a value its types
+ * don't describe. A workspace's make stores no input: its kind registered is all it waits for.
  */
 function madeOf(
 	kinds: ReadonlyMap<string, TableItem<KindInfo>>,
 	workspaceKinds: ReadonlyMap<string, TableItem<WorkspaceKindInfo>>,
 	hooks: ReadonlyMap<string, TableItem<KindHook>>,
-	make: { readonly kind: string; readonly of: "thing" | "workspace"; readonly input: unknown },
+	make: { readonly kind: string; readonly made: MadeAs },
 ): MadeNow {
 	const own = hooks.get(make.kind)?.value;
-	const schema =
-		make.of === "thing" ? kinds.get(make.kind)?.value.input : madeReadsOf(workspaceKinds.get(make.kind)?.value);
-	if (own === undefined || schema === undefined) return ABSENT;
-	const reason = checkValue(schema, make.input);
-	if (reason !== undefined) return { kind: "unfit", reason };
-	return { kind: "ready", made: own.made };
-}
-
-/** What a workspace kind's `made` reads: its resolved input, else its input. */
-function madeReadsOf(info: WorkspaceKindInfo | undefined): Schema | undefined {
-	return info === undefined ? undefined : (info.resolved ?? info.input);
+	if (own === undefined) return ABSENT;
+	switch (make.made.of) {
+		case "workspace":
+			return workspaceKinds.has(make.kind) ? { kind: "ready", made: own.made } : ABSENT;
+		case "thing": {
+			const schema = kinds.get(make.kind)?.value.input;
+			if (schema === undefined) return ABSENT;
+			const reason = checkValue(schema, make.made.input);
+			if (reason !== undefined) return { kind: "unfit", reason };
+			return { kind: "ready", made: own.made };
+		}
+	}
 }
 
 /** No `made` hook registered for a pending make (see `madeOf`). */
@@ -763,6 +823,26 @@ function namedQueries(self: StoreSelf<P4Principal>, t: Tables) {
 						.join(ThingColumns, (l) => ({ thing: l.thing })),
 			},
 		),
+		secrets: self.queries(
+			t.secrets,
+			{
+				map: ({ tokenHash, thing, vault, vaultKind, reference }) => ({
+					tokenHash,
+					thing,
+					vault,
+					vaultKind,
+					reference,
+				}),
+			},
+			{
+				one: ({ tokenHash, thing }: { tokenHash: string; thing: string }) =>
+					query(Secrets).where((row) => and(eq(row.tokenHash, tokenHash), eq(row.thing, thing))),
+				ofThing: ({ thing }: { thing: string }) =>
+					query(Secrets)
+						.where((row) => eq(row.thing, thing))
+						.orderBy((row) => row.tokenHash, "asc"),
+			},
+		),
 		workspaceMembers: self.queries(
 			t.workspaceMembers,
 			{ map: ({ workspace, party, source }) => ({ workspace, party, source }) },
@@ -840,7 +920,7 @@ function namedQueries(self: StoreSelf<P4Principal>, t: Tables) {
 			t.groupMembers,
 			{
 				// What `Group.members` shows, as is (the joined set is `PersonColumns`: its `name` is a string).
-				map: ({ person, source }, partner) => ({ person, name: partner.name as string, source }),
+				map: ({ person, source }, partner) => ({ id: person, name: partner.name as string, source }),
 			},
 			{
 				// The key's prefix, in its order (person, then source); each joined with its person by key.
@@ -848,6 +928,25 @@ function namedQueries(self: StoreSelf<P4Principal>, t: Tables) {
 					query(GroupMembers)
 						.where((m) => eq(m.group, group))
 						.join(PersonColumns, (m) => ({ person: m.person })),
+			},
+		),
+		personGroups: self.queries(
+			t.groupMembers,
+			{
+				// What `Person.groups` shows (the joined set is `GroupColumns`: its `name` and `managedByKey` are strings).
+				map: ({ group, source }, partner) => ({
+					id: group,
+					name: partner.name as string,
+					managedBy: managedByOf(partner.managedByKey as string),
+					source,
+				}),
+			},
+			{
+				// Index `by_person`, then the key; each joined with its group by key.
+				ofPerson: ({ person }: { person: string }) =>
+					query(GroupMembers)
+						.where((m) => eq(m.person, person))
+						.join(GroupColumns, (m) => ({ group: m.group })),
 			},
 		),
 		groupMembers: self.queries(
@@ -871,7 +970,7 @@ function namedQueries(self: StoreSelf<P4Principal>, t: Tables) {
 		),
 		home: self.queries(
 			t.home,
-			{ map: ({ view }) => ({ view }), reads: ["view"] },
+			{ map: ({ app }) => ({ app }), reads: ["app"] },
 			{
 				// The key: the one row.
 				one: (_args: Record<never, never>) => query(HomeMark).where((h) => eq(h.mark, HOME)),

@@ -19,6 +19,8 @@ export function serveThingsObjects(host: FacetHost<P4Principal>): void {
 			answerOf: (args, ctx) => store.answerOf(args, ctx),
 			archivedOf: (args, ctx) => store.archivedOf(args, ctx),
 			setFacts: (args, ctx) => store.setFacts(args, ctx),
+			factsOf: (args, ctx) => store.factsOf(args, ctx),
+			pi: (args, ctx) => store.pi(args, ctx),
 		};
 	});
 	host.serve(People, (_params, self) => ({ persons: self.get(ThingsStore, {}).personNames }));
@@ -51,9 +53,9 @@ export async function makeThing<C extends Contract, I, F>(
  * Makes a workspace of workspace kind `Kind` as trusted server code (target §8): right below `workspace`, named `name`,
  * with `input` typed by the kind, made by `by`, its default ticks but those `without` names. Answers its id.
  */
-export async function makeWorkspace<I, R>(
+export async function makeWorkspace<I>(
 	things: Reference<typeof Things>,
-	Kind: WorkspaceKind<I, R>,
+	Kind: WorkspaceKind<I>,
 	args: MakeArgs<NoInfer<I>>,
 	ctx: Context,
 ): Promise<{ readonly workspace: string }> {
