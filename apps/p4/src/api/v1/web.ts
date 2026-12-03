@@ -3,7 +3,8 @@
 // (`defineComponent`, `Components`, `useComponent`), the page's address (`route.ts`: `Target`, `Route`, `useRoute`,
 // `targetPath`, `navigate`, `redirect`, a view's piece `ViewRoute`, `RouteShape`, `OnPiece`), and the icons p4 offers.
 // The built-in plugins' web contracts (target-api.md §2, §18): the things layer's (`thingPage`, `pluginTitle`, its
-// hooks and props) and the environments plugin's machine picker (`useMachines`); later items add theirs. Browser only.
+// hooks and props), the environments plugin's machine picker (`useMachines`) and the sessions plugin's status mark
+// (`markOf`, `SessionMark`); later items add theirs. Browser only.
 
 /// <reference path="./css.d.ts" />
 
@@ -124,6 +125,8 @@ export {
 	useNewSessionModels,
 	useSessionModels,
 } from "../../../plugins/providers/contract.web.ts";
+export { SessionMark, type SessionMarkProps } from "../../../plugins/sessions/contract.web.ts";
+export { markOf, type RowStatus, type SessionStatus } from "../../../plugins/sessions/status.ts";
 export {
 	type Action,
 	AddThing,
@@ -154,6 +157,7 @@ export {
 	type MakeProps,
 	ManageDialog,
 	matchesWords,
+	messageOf,
 	type Names,
 	type PageContent,
 	type PagedHold,

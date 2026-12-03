@@ -1,6 +1,6 @@
 # Things, workspaces and access: decisions
 
-The decisions behind the target API (`target-api.md`), items 1 to 210, newest last, with who decided and why. Later
+The decisions behind the target API (`target-api.md`), items 1 to 211, newest last, with who decided and why. Later
 items win over earlier ones; `target-api.md` states the result and wins where an old item differs. Items marked
 RECOMMENDED or "main session, reversible" were decided without Mario and stand unless he overturns them. References to
 review notes and scratch files of the time are kept as names only; those files are not in the repo.
@@ -1525,16 +1525,17 @@ builds it.
 
 194. Its World views are 206's Selections (`defineSelection`, `useSelection`), without `keep`. DECIDED (Mario,
      2026-12-02: "useSessionRows no, we have too many of these helpers i hate them", and on who sees a
-     session's activity: presence, option (a); built with [ERNDL-1276 p4: sessions in lists: read marks, unread and
-     status marks over World views](https://linear.app/earendil/issue/ERNDL-1276)): **a sidebar reads sessions as World
+     session's activity: presence, option (a); built with [ERNDL-1276 Sessions in lists: read marks, unread and
+     status marks over Selections](https://linear.app/earendil/issue/ERNDL-1276)): **a sidebar reads sessions as World
      rows; presence shows a session's activity.** Supersedes 161's `SessionRows` part, 167's marking-read and pins parts
-     and 169's session lists' end flags.
+     and 169's session lists' end flags. Amended by 211 (as built: the rise decided at the write's turn, `markBelow`,
+     the status over `RowStatus`, a list taking the mark's component once).
      - **No session list of the sessions plugin's own:** `SessionRows`, `SessionRowsOf`, `SessionRow`, `ShellRow`,
        `useSessionRows` and `useSessionRowsOf` go, with no replacement hook. A session is a workspace row of the World
        with its row facts (`touchedAt`, `attention`) and its kind's summary (`SessionSummary`), which its agent thing
-       publishes after its own commits (196); a sidebar registers World views by name on the server and reads them with
-       the one generic list hook (`useWorldView`), as every list does. No new per-feature helper hook where a generic
-       list or hold serves.
+       publishes after its own commits (196); a sidebar registers Selections by name on the server and reads them with
+       the one generic list hook (`useSelection`), and a level's sessions with `Workspace.children`, as every list does.
+       No new per-feature helper hook where a generic list or hold serves.
      - **Presence shows a session's activity:** a person present in a session sees its row with its activity (working,
        failed, its last activity, unread), whether or not they are let in on its agent thing; the classification by
        admission on the agent thing before any filter, order or count, and the shell rows listed apart, go. What the
@@ -1543,11 +1544,20 @@ builds it.
        people from above hidden), which takes its row away from them entirely. Rejected: a workspace kind gating its row
        facts behind a tick on its fixed thing, a viewer without it getting the row with default facts (a second
        admission rule on every view's path, for a case the private session covers).
-     - **Read marks and pins are marks:** unread is the person's `sessions.read-at` mark (the newest answer's time they
-       saw, per session; it only rises) before the summary's `answeredAt`, and a session never marked is not unread; the
-       transcript sets it with the newest answer it shows. Pins stay each app's own, now a mark of the app's plugin
-       (`coding.pinned`), read by the app's own views, instead of a `pinned: string[]` preference read through
-       `SessionRowsOf`.
+     - **Read marks and pins are marks:** unread is the person's `sessions.read-at` mark (`ReadAt`: the newest answer's
+       time they saw, per session) before the summary's `answeredAt`, written in a Selection with the things layer's
+       helper, `unread(ReadAt, SessionSummary.field("answeredAt"))` (no ready-made condition of the sessions plugin's),
+       and a session never marked is not unread. It only rises (`defineMark`'s `rises`: a set below the stored value is
+       refused at the write's turn, with the message key `markBelow`), so a stale device can't unread a session. No mark
+       is written when a session is made; only what shows a session marks it read, as it shows it (in the coding app
+       its session frame, from the transcript's `onShown`, whichever transcript renders). Pins stay each app's own, now
+       a mark of the app's plugin (`coding.pinned`), read by the app's own Selections, instead of a `pinned: string[]`
+       preference read through `SessionRowsOf`.
+     - **One status rule for every sidebar:** `markOf(row)` (failed, then unread, then working, else idle) and
+       `<SessionMark row />`, page functions of the sessions plugin's web contract over any row's facts, summary and
+       marks (a Selection's row, or a level's child's presence); every row carries every mark its viewer has stored, so
+       drawing unread needs no filter. A session sets no "needs you" (no producer: approvals are a plugin's harness
+       part).
 195. DECIDED (Mario, 2026-12-02: "drop seeds", then "drop" for what only seeds used; the main session for Coding's fixed
      coding tools and subagents and for leaving the first-login ask and a project's start folder open; built with
      [ERNDL-1249 p4: fixed things, private creation and requires](https://linear.app/earendil/issue/ERNDL-1249)): **no
@@ -2040,3 +2050,26 @@ builds it.
      Rejected: each part checking for its own held things (as for tools); leaving image fitting before extensions
      appended later (a kind's or a late plugin's `afterTool` image stored unfitted); reordering kinds before the
      always-installed extensions.
+
+## Sessions in lists built (ERNDL-1276, 2026-12-03)
+
+211. DECIDED (the main session, reversible; built with [ERNDL-1276 Sessions in lists: read marks, unread and status
+     marks over Selections](https://linear.app/earendil/issue/ERNDL-1276), item 194's design): **how a mark only rises,
+     how its refusal is told apart, and how a list draws a session's status.**
+     - **The rise is decided at the write's turn:** a rising mark's set is checked in its write's step check against
+       the stored value as the step reads it (its group's earlier steps included), so of two sets racing, the lower
+       never lands after the higher. A set of the stored value stages nothing, for a rising mark only: a write's body
+       reads the cache as adopted, without its group's earlier steps, so skipping another mark's equal set could lose
+       an earlier step's change (a pin removed and set again in one group). Rejected: skipping every mark's equal set.
+     - **`rises` only on number schemas** (`int()`, `num()`), a throw at the declaration otherwise: what is compared is
+       a number.
+     - **The refusal has its own message key, `markBelow`** (`invalid`, reason `args`), read on the page with
+       `messageOf`, so whatever marks read takes it as done (another device read further) and leaves every other
+       refusal to the action. Rejected: a new Chord reason (Chord's reasons are a closed set); matching the text.
+     - **The status over `RowStatus`:** `markOf` takes a row's `attention`, `summary` and `marks` (a `SelectionRow` as
+       it is, a level's child by its `presence` when present), in a module of plain data (`status.ts`) that `/v1/web`
+       re-exports beside the mark's component token.
+     - **A list takes the mark's component once** (`useComponent(SessionMark)`, before any early return) and draws it
+       per row: the token reads the components' registry where it mounts, so a list of tokens would read it per row.
+       Nothing in the mark is interactive (a row may be one button with the mark inside); a failure's reason is its
+       accessible name and a tooltip on hover, so a phone reads it in the session itself.

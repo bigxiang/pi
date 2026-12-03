@@ -5,9 +5,10 @@
 // Types leave no trace at run time. The things layer (ERNDL-1244) adds its shared names and kinds, its server objects
 // and helpers, its page hooks and `thingHarness`; ERNDL-1346 its interfaces' (`defineInterface`, `thingInterface`,
 // `thingAs`, the interface-wide parts, headings and views); ERNDL-1391 moves `checkValue` to `/v1` (`/v1/server` keeps
-// it) and adds the icons Max roam uses to `/v1/web`. `api.test.ts` pins the module graphs (`/v1` holds no Node module, a
-// worker never reaches `/v1/server`); the bases' file lists (`bases.test.ts`, with the base change detection) pin each
-// base's files.
+// it) and adds the icons Max roam uses to `/v1/web`; ERNDL-1276 the read mark `ReadAt` to `/v1` and the status mark
+// (`markOf`, `SessionMark`) and `messageOf` (a refusal's message, told apart by its key) to `/v1/web`. `api.test.ts`
+// pins the module graphs (`/v1` holds no Node module, a worker never reaches `/v1/server`); the bases' file lists
+// (`bases.test.ts`, with the base change detection) pin each base's files.
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
@@ -114,6 +115,7 @@ describe("the entry points", () => {
 			"ProblemRow",
 			"ProviderRows",
 			"QUERY_MAX",
+			"ReadAt",
 			"RunState",
 			"RunningHost",
 			"SIGN_IN_STORAGE",
@@ -328,6 +330,7 @@ describe("the entry points", () => {
 				"PageView",
 				"PaneLayout",
 				"PersonDetails",
+				"SessionMark",
 				"Settings",
 				"SettingsButton",
 				"ShareAndTicks",
@@ -355,7 +358,9 @@ describe("the entry points", () => {
 				"interfaceViews",
 				"keepPanes",
 				"keepsApp",
+				"markOf",
 				"matchesWords",
+				"messageOf",
 				"navigate",
 				"openPane",
 				"pageHold",
