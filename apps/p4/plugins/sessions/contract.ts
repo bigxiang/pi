@@ -1,5 +1,5 @@
 // The sessions plugin's shared names (target §9, §20; `/v1` promises the kind and the data shapes): the agent thing
-// (`@earendil-works/p4-sessions.agent`: the session's agents, the rights over them, and the session's data, served from
+// (`p4.sessions.agent`: the session's agents, the rights over them, and the session's data, served from
 // its own store), the session workspace kind with its rows' summary and its readers' read mark (`ReadAt`), a
 // conversation's run as the worker reports it, where a session starts, and the objects between a session's worker and
 // the server: `OwnAgent` (what the worker follows and reports), `AgentThings` (what the session's agent party is given)
@@ -21,6 +21,7 @@ import {
 	lit,
 	MAKE_ANY,
 	type MachineId,
+	MentionPart,
 	ModelChoice,
 	map,
 	method,
@@ -205,7 +206,7 @@ export const AgentThingId = str<AgentThingId>();
  * may quote the transcript); `busy`: the conversations with work in the foreground; `answeredAt`: the time of the
  * newest answer (`pi.assistant` entry) over the session's top-level conversations, 0 before the first, which only
  * moves forward and moves with each new answer the worker reports: a person's read mark
- * (`@earendil-works/p4-sessions.read-at`, the newest answer's time they saw) below it makes the session unread.
+ * (`p4.sessions.read-at`, the newest answer's time they saw) below it makes the session unread.
  */
 export const SessionSummary = defineSummary({
 	version: 1,
@@ -444,8 +445,20 @@ export const EntriesQuery = obj({
 /** What `entries` takes (see `EntriesQuery`). */
 export type EntriesQuery = Static<typeof EntriesQuery>;
 
-/** A message to send: its text and an id the client chose (a retried send with the same id is taken once). */
-export const Send = obj({ text: str({ min: 1, max: 1_000_000 }), requestId: str({ min: 1, max: 200 }) });
+/** One part of a message to send: words, or a mention (sent in the said text as `@<label>`). */
+export const SendPart = union([str({ max: 1_000_000 }), MentionPart]);
+
+/** One part of a message to send (see `SendPart`). */
+export type SendPart = Static<typeof SendPart>;
+
+/**
+ * A message to send: its parts in order (words and mentions; the said text they make, at most `SAID_MAX` long and not
+ * blank) and an id the client chose (a retried send with the same id is taken once).
+ */
+export const Send = obj({ parts: arr(SendPart, { min: 1, max: 1_000 }), requestId: str({ min: 1, max: 200 }) });
+
+/** How long the said text of a message may be, in UTF-16 units (a mention counts as `@<label>`). */
+export const SAID_MAX = 1_000_000;
 
 /**
  * One agent conversation of a session (the main one or a subagent's), on the session's worker, as the people let in on
@@ -457,7 +470,9 @@ export const Send = obj({ text: str({ min: 1, max: 1_000_000 }), requestId: str(
  * transcript plugin draws it; `/v1` re-exports it.
  */
 export const AgentConversation = sessionsPlugin.remote("agent-conversation", {
-	version: 1,
+	// 2: `submit` takes the message's parts (words and mentions), not its text; an older holder waits
+	// `contract_mismatch` (a page from before reloads).
+	version: 2,
 	params: { session: SessionId, conversation: ConversationKey },
 	hostAddress: ({ session }) => Session({ session }),
 	admission: obj({}),

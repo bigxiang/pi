@@ -1,8 +1,8 @@
 // The notes plugin's web facet (target §5): the kind's page entry (its title and icon, its one view, its Settings
-// part), the plugin's heading in the add dialog, and its texts.
+// part), its notebooks as mentions (`@` in a composer), the plugin's heading in the add dialog, and its texts.
 
 import { defineFacet, Translations } from "@earendil-works/p4/v1";
-import { DescriptionIcon, pluginTitle, thingPage } from "@earendil-works/p4/v1/web";
+import { DescriptionIcon, pluginTitle, thingMention, thingPage } from "@earendil-works/p4/v1/web";
 import { NotesKind } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { NotesSettings } from "./notes-settings.tsx";
@@ -10,7 +10,7 @@ import { NotesView } from "./notes-view.tsx";
 import { notesPlugin } from "./plugin.ts";
 
 export default defineFacet((_host, self) => {
-	pluginTitle(self, { title: messages.message("plugin"), Icon: DescriptionIcon });
+	pluginTitle(self, { plugin: notesPlugin.name, title: messages.message("plugin"), Icon: DescriptionIcon });
 	thingPage(self, NotesKind, {
 		title: messages.message("kindTitle"),
 		Icon: DescriptionIcon,
@@ -25,5 +25,6 @@ export default defineFacet((_host, self) => {
 		],
 		Settings: NotesSettings,
 	});
+	thingMention(self, NotesKind, { title: messages.message("kindTitle"), Icon: DescriptionIcon });
 	self.contribute(Translations, messages.translations);
 });

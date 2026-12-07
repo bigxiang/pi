@@ -43,7 +43,7 @@ import { ModelsInUse } from "../models-in-use.ts";
 import { own } from "./own-ids.ts";
 import { type ProvidersServer, providersServer } from "./server-world.ts";
 
-const Anthropic = BUILT_IN_MODEL_PROVIDERS.find(({ name }) => name === "@earendil-works/p4-providers.anthropic")!;
+const Anthropic = BUILT_IN_MODEL_PROVIDERS.find(({ name }) => name === "p4.providers.anthropic")!;
 
 let s: ProvidersServer;
 
@@ -96,6 +96,7 @@ const harnessSession = (session: SessionId): HarnessSession => ({
 	things: () => [],
 	hold: (Type, params, holdContext) => s.host.hold(Type, params, holdContext),
 	location: async () => undefined,
+	env: async () => undefined,
 });
 
 /** Settings choosing `model` of `provider` for the session. */
@@ -203,7 +204,7 @@ describe("the models in use", () => {
 			assert.equal((await ask()).stopReason, "stop");
 			await s.things.setTicks(
 				{
-					source: { kind: "plugin", plugin: ids.plugin("test") },
+					source: { kind: "plugin", plugin: ids.plugin("test.maker") },
 					ticks: [
 						{
 							workspace: session,

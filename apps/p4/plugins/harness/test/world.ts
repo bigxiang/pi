@@ -54,6 +54,7 @@ import {
 	WorkerRuntime,
 } from "@earendil-works/p4/v1/worker";
 import { createNodePiImages } from "@earendil-works/pi-durable/images/pi-images/node";
+import type { TelemetryContext } from "@earendil-works/pi-telemetry";
 import { workerRuntime } from "../../../src/worker.ts";
 import thingsWorker from "../../things/worker.ts";
 import harnessWorker from "../worker.ts";
@@ -67,7 +68,7 @@ export const SESSION = ids.session("s1");
 export const SENDER = { kind: "person", person: ids.person("p1"), name: "Ann" } as const satisfies InputAuthor;
 
 /** The harness plugin as a worker loads it. */
-export const HARNESS: PluginFacet<P4Principal> = { name: "@earendil-works/p4-harness", facet: harnessWorker };
+export const HARNESS: PluginFacet<P4Principal> = { name: "p4.harness", facet: harnessWorker };
 
 /** The fixture model-provider kind: its part gives the faux provider for the held thing `provider-1`. */
 export const ModelProviderKind = testNames.thing("model-provider", { version: 1, ticks: {}, input: obj({}) });
@@ -122,6 +123,8 @@ export type WorldOptions = {
 	readonly at?: string;
 	/** The worker's idle time (`WorkerRuntime.idleMs`, the runner's), 5 minutes by default. */
 	readonly idleMs?: number;
+	/** The worker host's telemetry (counted work: the in-memory adapter); none by default. */
+	readonly telemetry?: TelemetryContext;
 	/** The session the worker is for (`SESSION` by default). */
 	readonly session?: SessionId;
 	/** A server host the worker links to, as its parent (the server's objects are reached over the link). */
@@ -156,6 +159,7 @@ export async function harnessWorld(context: Context, options: WorldOptions = {})
 		principalKey: callerKey,
 		store,
 		readyTimeout: 5000,
+		...(options.telemetry === undefined ? {} : { telemetry: options.telemetry }),
 		...(options.closeTimeout === undefined ? {} : { closeTimeout: options.closeTimeout }),
 		onError: (error) => errors.push(error),
 	});
@@ -197,7 +201,7 @@ export async function harnessWorld(context: Context, options: WorldOptions = {})
 	});
 	let facets: readonly PluginFacet<P4Principal>[] = [
 		{ name: "p4.worker", facet: base },
-		{ name: "@earendil-works/p4-things", facet: thingsWorker },
+		{ name: "p4.things", facet: thingsWorker },
 		HARNESS,
 		{ name: "test.session", facet: session },
 		...(options.facets ?? []),

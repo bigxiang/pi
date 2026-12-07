@@ -11,8 +11,8 @@ Apps are page data: the server never reads which workspace kind roots which app.
 | `things/default-app.ts` | `DefaultApp`: the install's home app, set by an owner |
 | `things/page-view.ts` | the page host: resolves the address, writes what draws into it |
 | `chrome/switcher.ts`, `chrome/app-reach.tsx` | the app switcher, and the page hold finding the roots it lists |
-| `coding/` | the anchored app `@earendil-works/p4-coding.app` |
-| `admin/` | the global app `@earendil-works/p4-admin.app` (Super Admin), built only on `/v1` and `/v1/web` |
+| `coding/` | the anchored app `p4.coding.app` |
+| `admin/` | the global app `p4.admin.app` (Super Admin), built only on `/v1` and `/v1/web` |
 
 With `root` an app is **anchored** to a workspace kind; without, it is **global**:
 
@@ -31,9 +31,10 @@ type AppProps<R = undefined> = {
 ```
 
 The root kind is an ordinary workspace kind: `<plugin>Plugin.workspace`, served with `workspaceServer` even without
-hooks (else it can't be made). An app id is made by `<plugin>Plugin.app(name)` (`@earendil-works/p4-coding.app`); a
-duplicate id is reported and stays with the first plugin by name (`things/apps.ts`; ERNDL-1542, planned: only its
-package registers it), and the address carries it as page.md "The address and openTarget" says.
+hooks (else it can't be made). An app id is made by `<plugin>Plugin.app(name)` (`p4.coding.app`); a
+duplicate id is reported and stays with the first plugin by name (`things/apps.ts`; no registration checks whose
+name an id is: make yours unique with your plugin name), and the address carries it as page.md "The address and
+openTarget" says.
 
 ## Which app draws
 
@@ -44,9 +45,9 @@ First match (`pickApp`):
 4. No app: the target's view by the order, ending at Settings.
 
 ```text
-/w/<pi>/<coding>/<project>/<deploy-fix>?app=@earendil-works/p4-coding.app             the coding app on Deploy fix
-/w/<pi>/<coding>/<project>/<deploy-fix>/-/~settings?app=@earendil-works/p4-coding.app  the app's piece: Deploy fix's settings screen
-/w/<pi>/<coding>/<project>/<deploy-fix>?view=@earendil-works/p4-transcript.session     the session's own view, no app
+/w/<pi>/<coding>/<project>/<deploy-fix>?app=p4.coding.app             the coding app on Deploy fix
+/w/<pi>/<coding>/<project>/<deploy-fix>/-/~settings?app=p4.coding.app  the app's piece: Deploy fix's settings screen
+/w/<pi>/<coding>/<project>/<deploy-fix>?view=p4.transcript.session     the session's own view, no app
 /w/<pi>/<coding>/<project>/<deploy-fix>/settings                                       the base's Settings face: never an app
 ```
 
@@ -55,11 +56,12 @@ fix only, gets the coding app rooted at Coding. While the next address loads, th
 frame survives every move inside it.
 
 **Home** (`/`) is drawn by an app with no path and no focus: `?app=`, else `DefaultApp` where registered, else the first
-global app by plugin name (`pickHomeApp`). A fresh Pi's default is the home plugin's global app
-`@earendil-works/p4-home.app`: its server calls `Things.offerDefaultApp({ app })` at start, which sets the default only
-while none is set, so an owner's choice ("Use as home for everyone" in the switcher) is never replaced. It draws every
-app the reader reaches as tiles (`AppTiles`, `/v1/web`: the switcher's entries). At home the switcher leaves out the app
-home resolves to without `?app=` (`chrome/switcher.ts:106-136`); the tiles also leave out the app drawing the page.
+global app in plugin order (`pickHomeApp`; Chord's plugin order, by `PluginPath`, the folder path). A fresh Pi's default
+is the home plugin's global app `p4.home.app`: its server calls `Things.offerDefaultApp({ app })` at start, which sets
+the default only while none is set, so an owner's choice ("Use as home for everyone" in the switcher) is never replaced.
+It draws every app the reader reaches as tiles (`AppTiles`, `/v1/web`: the switcher's entries). At home the switcher
+leaves out the app home resolves to without `?app=` (`chrome/switcher.ts:106-136`); the tiles also leave out the app
+drawing the page.
 
 ## Rules
 
@@ -76,12 +78,15 @@ home resolves to without `?app=` (`chrome/switcher.ts:106-136`); the tiles also 
 - **Navigate by path, keep the app** ([page.md "The address and openTarget"](page.md#the-address-and-opentarget)).
   A link names the app: `targetPath(ids, target, { kind: "app", app })`. `openTarget` keeps `?app=` while `keepsApp`
   holds (the path still has the root kind; a global app always).
-- **Gears open the app's settings screen.** A workspace's gear is `route.go("settings")`; the screen's "All settings"
+- **Gears open the app's settings screen.** A workspace's gear is `route.go(SETTINGS)` (`SETTINGS`: `{ kind: "settings" }`, the app's tagged piece); the screen's "All settings"
   and a hosted thing's gear open the Settings face with `openTarget(target, { kind: "settings" })`, leaving the app.
 - **Workspaces an app needs come from a starter pass:** `coding/starter.ts` makes a Pi's Coding once and records it,
   so a removed Coding never returns.
 - **Desktop and phone.** From 48rem the rail is a sidebar; below, a left drawer that is a sheet
   ([page.md "Back and history"](page.md#back-and-history)), closed through the sheet when the viewport widens.
+- **A session's side pane** (the coding app's): the side entries of `SessionParts`, their open tab and piece in the
+  app's piece (`~side/<part>/…`); on a phone a sheet whose own entry alone names `~side`, every move inside it a
+  replace (target §20, "The session frame").
 - **No app inside a tab.** A Super Admin tab shows the target's own view. Where an app would draw the target's full
   page (`pickApp` with no face over its path rows), the tab header offers **Open in {app}**, a push, so Back returns to
   the tab (`admin/admin-tabs.tsx`, `useAppOf`).
@@ -100,7 +105,7 @@ Its test hooks: [testing.md "UI tests"](testing.md#ui-tests); groups are `[data-
 
 ### An anchored app with no root
 
-Named where no workspace of its root kind is on the path (`/?app=@acme/p4-reading.app`), the app gets `root: null`. To
+Named where no workspace of its root kind is on the path (`/?app=acme.reading.app`), the app gets `root: null`. To
 list the roots the reader reaches, walk as the switcher does (`chrome/app-reach.tsx:35-110`):
 1. Pi's `children` (`useWorkspace(undefined, { follow: ["children"] })`); an inert row is a level on the way, walked
    the same way; a row the reader is present in is a place.
@@ -147,12 +152,12 @@ function Rail({ root }: { readonly root: WorkspaceId }) {
 </RailTreeProvider>
 ```
 
-**A focus with no view left empty.** The behaviour to match: `coding/coding-app.tsx:89-129` (not its nested
+**A focus with no view left empty.** The behaviour to match: `coding/coding-app.tsx:112-158` (not its nested
 ternaries).
 
 ```tsx
 // wrong: always hosts one view
-return <HostedView target={focus} view="@earendil-works/p4-team.board" piece={route.inner} onPiece={onPiece} />;
+return <HostedView target={focus} view="acme.team.board" piece={route.inner} onPiece={onPiece} />;
 // right: follow the order; Settings where it ends there (a person or a group has no Settings face)
 const pick = useViewOrder(focus, { where: "tab" });
 if (pick.kind === "settings" && (focus.kind === "workspace" || focus.kind === "thing"))
@@ -168,27 +173,29 @@ return <HostedView target={focus} view={pick.shown.entry.view} piece={route.inne
 // wrong: the gear opens the full-page Settings face
 host.openTarget({ kind: "workspace", workspace: level }, { kind: "settings" });
 // right: the level's screen in the app's piece ("All settings" leads to the face)
-route.go("settings");
+route.go(SETTINGS); // { kind: "settings" }
 ```
 
 **A segment that names nothing here.** `~settings` on a thing's address falls back in place:
-`useEffect(() => { if (route.value === "settings") route.replace("main"); }, [route]);`
+`useEffect(() => { if (route.value.kind === "settings") route.replace(MAIN); }, [route]);`
 
 Addresses built from an id and frames not keyed by their target: [page.md "Footguns"](page.md#footguns).
 
 ## Reference code
 
 - Registration: `admin/web.tsx:12-21` (global), `coding/web.tsx:16-30` (anchored, its own registry served by `compose`).
-- `AppProps` dispatch: `coding/coding-app.tsx:36-81` (`root === null` empty state, one provider keyed by root, the
-  main area by focus and path row kind; the fallback for other targets follows at `:89-129`).
-- Route shapes: `coding/app-route.ts:8-20`; `admin/admin-route.ts:21-96` (tagged piece, `parse` as trust boundary),
+- `AppProps` dispatch: `coding/coding-app.tsx:37-110` (`root === null` empty state, one provider keyed by root, the
+  main area by focus and path row kind; the fallback for other targets follows at `:112-158`).
+- Route shapes: `coding/app-route.ts:9-45`; `admin/admin-route.ts:21-96` (tagged piece, `parse` as trust boundary),
   tested in `admin/test/admin-route.test.ts`.
-- The frame: `coding/app-frame.tsx:21-94`; `coding/rail-tree.tsx:48-139` (each `publish` copies the map and
-  re-renders the rail: fine for a rail, not for a big tree).
+- The frame: `coding/app-frame.tsx:18-93` (the main area at one place in the tree across both forms);
+  `coding/rail-tree.tsx:48-139` (each `publish` copies the map and re-renders the rail: fine for a rail, not for a big
+  tree).
 - Lists: `coding/rail-level.tsx:26-85`, `coding/rail-active.tsx:24-85`
   (paged Selection, `openTarget` where the path is unknown).
-- `coding/session-frame.tsx:28-52` (composer only with `send`); `coding/sheet-make.ts:22-44` (a late make moves
-  nothing).
+- `coding/session-frame.tsx` (composer only with `send`; `SessionParts` picked by `session-parts.ts`); its side pane's
+  moves `coding/side-moves.ts` (a piece of the address on a desktop, the sheet's own entry on a phone, crossing
+  widths); `coding/sheet-make.ts:22-44` (a late make moves nothing).
 - Settings screens: `coding/settings-screen.tsx:51-132` (only `LevelName` reads `info`),
   `coding/applies-here.tsx:41-139`, `coding/context-list.tsx:15-63`.
 - Once-per-Pi workspace: `coding/starter.ts:33-84`, `coding/test/starter.test.ts`.
@@ -198,14 +205,14 @@ Addresses built from an id and frames not keyed by their target: [page.md "Footg
 
 ## Don't copy
 
-- Internals imported by path, the `useDialog` copy, the hard-coded bar height:
+- Internals imported by path, the `useDialog` copy:
   [page.md "Don't copy"](page.md#dont-copy). More by-path imports in the coding app: `coding/project.ts:27`,
   `project-screen.tsx:10`, `project-make.tsx:11`, `new-session.tsx:18-19`.
 - `admin/admin-tabs.tsx:374-388` rebuilds a narrowed target.
 - `admin/admin-tree.tsx:597`: wraps each row to copy a field it has.
 - `coding/rail-row.tsx:25-31`: a bare `href={address}`, wrong under a framing host's link base; links take
   `useLinkHref()` once per list ([page.md "Back and history"](page.md#back-and-history), `chrome/workspace-switcher.tsx:130-146`).
-- Not models: `admin/admin-tabs.tsx:94-197` (a mutable ref the actions write through); `coding/coding-app.tsx:109-126`
+- Not models: `admin/admin-tabs.tsx:94-197` (a mutable ref the actions write through); `coding/coding-app.tsx:138-155`
   (nested ternaries).
 
 ## Planned

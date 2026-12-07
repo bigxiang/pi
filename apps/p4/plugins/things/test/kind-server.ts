@@ -39,7 +39,7 @@ import { type Recording, type World, world } from "./world.ts";
 export type Person = Extract<P4Principal, { kind: "person" }>;
 
 /** Who sets things up in a kind's tests. */
-export const BY: Source = { kind: "plugin", plugin: ids.plugin("test") };
+export const BY: Source = { kind: "plugin", plugin: ids.plugin("test.maker") };
 
 /** The kind's plugin: its name, its root (for its worker facet), and its server facet. */
 export type KindPlugin = { readonly name: string; readonly root: string; readonly server: Facet<P4Principal> };
@@ -195,6 +195,7 @@ export async function kindServer<K extends ThingKind>(
 							throw new Error("kind-server: a kind's part here holds no session-scoped object");
 						},
 						location: async () => undefined,
+						env: async () => undefined,
 					};
 					// The registry's part takes any kind's held things; these are its kind's (a kind this helper serves has a part).
 					return fn(entry.part!(held as unknown as readonly HeldThing[], harness), ctx, held);
