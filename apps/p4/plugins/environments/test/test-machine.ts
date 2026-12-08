@@ -8,6 +8,7 @@ import {
 	constant,
 	contribute,
 	defineFacet,
+	editor,
 	type MachineId,
 	MachineV1,
 	obj,
@@ -32,13 +33,13 @@ const testNames = plugin("test");
 
 const label = (key: string) => ({ namespace: "test", key, params: [] });
 
-/** A box: a machine kind of another plugin, with its own Edit tick. */
+/** A box: a machine kind of another plugin, with its own Edit tick (Editor), made by people. */
 export const TestBox = testNames.thing("box", {
 	implements: MachineV1,
 	version: 1,
-	makers: "people",
+	make: { atLeast: editor, for: "people" },
 	state: { label: str() },
-	ticks: { edit: { label: label("edit"), for: "people", gives: ["label"] } },
+	ticks: { edit: { label: label("edit"), for: "people", gives: ["label"], atLeast: editor } },
 	input: obj({}),
 });
 
@@ -63,7 +64,8 @@ export const BOX_ENVS: PluginFacet<P4Principal> = {
 			{
 				kind: TestBox.name,
 				// A stand-in: the machine part only hands it on, so no member of `ExecutionEnv` is ever called.
-				env: async (thing, { folder }) => ({ box: thing, cwd: folder }) as BoxEnv as unknown as ExecutionEnv,
+				env: async (thing, _workspace, { folder }) =>
+					({ box: thing, cwd: folder }) as BoxEnv as unknown as ExecutionEnv,
 			},
 		]);
 	}),
@@ -123,7 +125,7 @@ export class BoxConnects {
 		await this.#gate?.promise;
 		if (failing) throw new Error("test: the box can't be reached");
 		// A stand-in: the keeper hands the host on, no member of `ExecutionEnv` is called.
-		const host: MachineHost = { env: { box: machine } as unknown as ExecutionEnv, hidden: [] };
+		const host: MachineHost = { env: { box: machine } as unknown as ExecutionEnv, hidden: [], platform: "posix" };
 		const connection: BoxConnection = { machine, host, closes: 0 };
 		this.made.push(connection);
 		return {

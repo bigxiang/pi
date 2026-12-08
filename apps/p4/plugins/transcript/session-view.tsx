@@ -7,6 +7,7 @@
 // view writes the reader's `ReadAt` with the newest answer the transcript reports shown (`onShown`), as target §20's
 // frame does.
 
+import { Notice } from "@earendil-works/elanor-react";
 import {
 	AgentConversation,
 	type EpochMs,
@@ -21,18 +22,17 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { type ComposerHandle, SessionComposer, Transcript } from "./contract.web.ts";
 import { markRead } from "./mark-read.ts";
 import styles from "./session-view.module.css";
-import { Notice } from "./stand-ins/notice.tsx";
 
 /**
  * A session's own view: its main conversation and the composer. The page keeps a view it showed when it shows another
  * workspace in it, so what the view holds for a session (the newest answer reported, a write's refusal) starts over
  * with the workspace (Astra, recheck of dd8ebf53b: a refusal answering the session left showed on the one gone to).
  */
-export function SessionView(props: WorkspaceViewProps) {
+export function SessionScreen(props: WorkspaceViewProps) {
 	return <SessionContents key={props.workspace} {...props} />;
 }
 
-/** The view's contents for one session (see `SessionView`). */
+/** The view's contents for one session (see `SessionScreen`). */
 function SessionContents({ workspace }: WorkspaceViewProps) {
 	// The view of the session workspace kind: its workspace is a session.
 	const session = sessionOf(workspace);
@@ -43,7 +43,12 @@ function SessionContents({ workspace }: WorkspaceViewProps) {
 	const { onShown, error } = useMarkRead(session);
 	return (
 		<div className={styles.view} data-transcript-session={session}>
-			{error === undefined ? null : <Notice notice={{ kind: "state", text: error }} />}
+			{error === undefined ? null : (
+				<Notice.Root data-notice="warning" semantic="warning">
+					<Notice.Icon />
+					<Notice.Title>{error}</Notice.Title>
+				</Notice.Root>
+			)}
 			<Transcript
 				session={session}
 				conversation={MAIN_CONVERSATION}

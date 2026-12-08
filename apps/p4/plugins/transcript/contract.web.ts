@@ -117,8 +117,8 @@ export type ComposerProps = {
 	/**
 	 * Whether the session's agent may read each mention now (`Mentions.check`): given where a session's worker is held
 	 * already (the session's composer), so asking never starts one. The composer asks 300 ms after its set of mentions
-	 * changes, on focus and when `check` arrives or changes, and marks a chip the agent can't read. Read when asked, as
-	 * `send`.
+	 * changes (about the subjects in the draft it has no answer for yet), on focus and when `check` arrives or changes (about every
+	 * one), and marks a chip the agent can't read. Read when asked, as `send`.
 	 */
 	readonly check?:
 		| ((
@@ -137,6 +137,12 @@ export type ComposerProps = {
 	 * root again.
 	 */
 	readonly notice?: { readonly text: string; readonly onClose: () => void } | undefined;
+	/**
+	 * A state from the placing view (no model to answer here), shown above the field first, a warning without a ×, while
+	 * it is given; `live` when it started while the person watched (it is announced then), not when it was there as the
+	 * placing view's data arrived. Keep the same object while it shows: a new one renders the composer's root again.
+	 */
+	readonly state?: { readonly text: string; readonly live: boolean } | undefined;
 	/**
 	 * Items for the row below the field that are not sent (model pickers, figures). Memoize it: a new element renders
 	 * the composer's root again.

@@ -4,11 +4,11 @@
 // (a plugin's own trust boundary).
 // The built-in plugins' server contracts (target-api.md §2): the things layer's (`thingServer`, `workspaceServer` and
 // their hooks' types, the things a workspace kind is made with and its requirements among them, `Things`, `People`,
-// `SecretRecords`, `ThingSecrets`, `OneThing`, `makeThing`, `callerOf`, `callerOfPrincipal`, `givesTo`,
+// `SecretRecords`, `OneThing`, `makeThing`, `callerOf`, `callerOfPrincipal`, `givesTo`,
 // `abortWhenLost`, the owner check `OwnerAccess` and `admitOwner`), the environments plugin's machine rule
-// (`machineTick`, `machineAvailable`, `checkMachine`), its machine kinds' connectors (`MachineHosts`) and the keeper of
-// their connections (`MachineConnections`, `reachMachine`, `machineGone`, `reconnectMachine`, `machineStatus`),
-// and the sessions plugin's `SessionStart`; later items add theirs.
+// (`machineTick`, `machineAvailable`, `machineDenial`, `checkMachine`), its machine kinds' connectors (`MachineHosts`)
+// and the keeper of their connections (`MachineConnections`, `reachMachine`, `machineGone`, `reconnectMachine`,
+// `machineStatus`), and the sessions plugin's `SessionStart`; later items add theirs.
 
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import {
@@ -68,10 +68,6 @@ export {
 } from "@earendil-works/chord/sync";
 export {
 	/**
-	 * Removes a lock file a killed holder left (macOS, the BSDs); only the one starter of the lock's holders calls it.
-	 */
-	clearStaleLock,
-	/**
 	 * Takes the lock of a name (a session's), owned by the kernel for the holder's life; waits while another holds it.
 	 */
 	processLock,
@@ -80,13 +76,28 @@ export {
 // (`createModels` over its own credential, `ModelsError` naming a failure by its code) and the providers its built-in
 // kinds sign in with, each loaded at its first use (`loadProvider`: the server holds only the providers in use).
 export { createModels, ModelsError } from "@earendil-works/pi-ai";
+// pi-ai's names of the variables holding a provider's API key (`findEnvKeys`), for the login import's server facet
+// reading a machine's environment.
+export { findEnvKeys } from "@earendil-works/pi-ai/compat";
 // Durable's environments, for server code that works with a machine's files (a machine's host, the backup's folder
 // target and its data directory).
 export { type ExecutionEnv, FileError, type Result } from "@earendil-works/pi-durable/env";
 export { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
-// pi-env's client, for machine kinds' connections (This device through its daemon, remote machines); the daemons it
-// starts are found by `piEnvDaemons` (exported below).
-export { Connection, LocalExecutionEnv, RemoteExecutionEnv } from "@earendil-works/pi-env";
+// pi-env's client, for machine kinds' connections (This device through its daemon, remote machines: an SSH host's
+// connection and its host-key trust); the daemons it starts are found by `piEnvDaemons` (exported below).
+export {
+	acceptHostKey,
+	Connection,
+	forgetHostKey,
+	LocalExecutionEnv,
+	RemoteExecutionEnv,
+	type RemotePlatform,
+	type SshConnectOptions,
+	type SshTarget,
+	scanHostKey,
+	sshArguments,
+	sshConnection,
+} from "@earendil-works/pi-env";
 // The machine rule, the machine kinds' connectors, and the keeper of their connections, for server code that works with
 // a machine's files (the backup's folder target, Files) and for machine kinds (`machineGone`, `reconnectMachine`,
 // `machineStatus`).
@@ -96,11 +107,14 @@ export {
 	type MachineConnection,
 	MachineConnections,
 	type MachineConnector,
+	type MachineDenial,
 	type MachineHost,
 	MachineHosts,
 	type MachineKeep,
+	type MachinePlatform,
 	machineAnswer,
 	machineAvailable,
+	machineDenial,
 	machineGone,
 	machineStatus,
 	machineTick,
@@ -108,7 +122,11 @@ export {
 	reconnectMachine,
 } from "../../../plugins/environments/contract.server.ts";
 // The providers plugin's model definitions by kind: where a model provider kind defines its models (target §7).
-export { type ModelDefinitionSource, ModelDefinitions } from "../../../plugins/providers/contract.server.ts";
+export {
+	CredentialSignIns,
+	type ModelDefinitionSource,
+	ModelDefinitions,
+} from "../../../plugins/providers/contract.server.ts";
 // Whether a model provider list offers a model: the things layer's `model` requirement, the sessions plugin's choices.
 export { listOffers } from "../../../plugins/providers/list-offers.ts";
 export { MAX_SECRET_VALUE_BYTES, Secrets, withSecret } from "../../../plugins/secrets/contract.server.ts";
@@ -129,10 +147,9 @@ export {
 	OwnerAccess,
 	People,
 	SecretRecords,
-	ThingSecrets,
 	Things,
 } from "../../../plugins/things/contract.server.ts";
-export { AGENTS_CALLER } from "../../../plugins/things/contract.ts";
+export { NEW_AGENTS } from "../../../plugins/things/contract.ts";
 export type {
 	ServerHooks,
 	WorkspaceHooks,
