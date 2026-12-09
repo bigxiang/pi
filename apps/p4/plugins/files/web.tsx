@@ -1,11 +1,13 @@
 // The files plugin's web facet: the Files pane as a side entry of a session view (`SessionParts`, piece
-// `<machine>/<path…>`), the `FileLink` token's implementation (a path that opens there), and the plugin's texts.
+// `<machine>/<path…>`), the `FileLink` token's implementation (a path that opens there), the `file` mention type's
+// page side (`file-mention-web.tsx`: `@` lists files), and the plugin's texts.
 
 import { defineFacet, Translations } from "@earendil-works/p4/v1";
 import { Components, componentOf, FolderIcon, SessionParts, sidePart } from "@earendil-works/p4/v1/web";
-import { FILES_PANE, FileLink, FilePicker, FolderBrowse, FolderPicker } from "./contract.web.ts";
+import { FileLink, FilePicker, FilesPane, FolderBrowse, FolderPicker } from "./contract.web.ts";
 import { FileLinkPart } from "./file-link.tsx";
-import { FilesPane } from "./files-pane.tsx";
+import { fileMentionPage } from "./file-mention-web.tsx";
+import { FilesPane as FilesPaneView } from "./files-pane.tsx";
 import { messages } from "./messages.ts";
 import { FilePickerSheet, FolderBrowseButton, FolderPickerSheet } from "./picker.tsx";
 import { filesRoute } from "./spot.ts";
@@ -13,10 +15,10 @@ import { filesRoute } from "./spot.ts";
 export default defineFacet((_host, self) => {
 	self.contribute(SessionParts, [
 		sidePart({
-			part: FILES_PANE,
+			token: FilesPane,
 			title: messages.message("title"),
 			Icon: FolderIcon,
-			component: FilesPane,
+			component: FilesPaneView,
 			route: filesRoute,
 		}),
 	]);
@@ -26,5 +28,6 @@ export default defineFacet((_host, self) => {
 		componentOf(FilePicker, FilePickerSheet),
 		componentOf(FolderBrowse, FolderBrowseButton),
 	]);
+	fileMentionPage(self);
 	self.contribute(Translations, messages.translations);
 });

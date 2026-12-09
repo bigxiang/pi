@@ -241,8 +241,8 @@ function tooltipText(text: string): string {
 }
 
 /**
- * Where the composer's chips are, which of its mentions the agent can't read and which the last check covered (by
- * chip id): its mention chips read it to draw themselves.
+ * Where the composer's chips are and which of its mentions the agent can't read (by chip id): its mention chips read it
+ * to draw themselves.
  */
 export type ChipPlace = { readonly where: MentionWhere; readonly marks: Marks };
 
@@ -258,16 +258,14 @@ function ChipView(props: { readonly chip: MessageChip }) {
 			return place === undefined ? (
 				`@${chip.label}`
 			) : (
-				<span data-mention-checked={place.marks.checked.has(chip.id) ? "" : undefined}>
-					<MentionChipView
-						label={chip.label}
-						outcome={place.marks.unavailable.has(chip.id) ? "unavailable" : undefined}
-						place="composer"
-						subject={chip.subject}
-						type={chip.type}
-						where={place.where}
-					/>
-				</span>
+				<MentionChipView
+					label={chip.label}
+					outcome={place.marks.unavailable.has(chip.id) ? "unavailable" : undefined}
+					place="composer"
+					subject={chip.subject}
+					type={chip.type}
+					where={place.where}
+				/>
 			);
 		case "paste":
 			return (

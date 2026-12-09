@@ -27,7 +27,7 @@ import { People, Things, ThingsStore } from "../contract.server.ts";
 import { type Source, sessionOf } from "../contract.ts";
 import { NO_PARENT } from "../tables.ts";
 import { makeThing } from "../things-object.ts";
-import { BOARD, Board } from "./kinds.ts";
+import { BOARD, Board, SPACES, TestArea } from "./kinds.ts";
 import { assertPlans, first, pages, type Read, recorded } from "./plans.ts";
 import { RUNTIME, THINGS } from "./world.ts";
 
@@ -43,17 +43,14 @@ describe("the plans of the things store's queries", () => {
 			onError: (e) => assert.fail(e.kind),
 		});
 		try {
-			await host.load([THINGS, RUNTIME, BOARD, { name: "p4.notes", facet: notesServer }], context);
+			await host.load([THINGS, RUNTIME, BOARD, SPACES, { name: "pi.notes", facet: notesServer }], context);
 			const things = await host.get(ThingsStore, {}, context);
 			const by: Source = { kind: "plugin", plugin: ids.plugin("test.maker") };
 			const pi = (await things.workspaces.children.page({ parent: NO_PARENT }, 1, context)).items[0]!.workspace;
-			const plain = (name: string, parent: WorkspaceId) =>
-				things.makeWorkspace(
-					{ kind: ids.kind("p4.things.plain"), workspace: parent, name, input: {}, by },
-					context,
-				);
-			const team = await plain("team", pi);
-			await plain("other", pi);
+			const area = (name: string, parent: WorkspaceId) =>
+				things.makeWorkspace({ kind: TestArea.name, workspace: parent, name, input: {}, by }, context);
+			const team = await area("team", pi);
+			await area("other", pi);
 			const ann = await things.createPerson({ name: "Ann", madeBy: by }, context);
 			await things.createPerson({ name: "Ben", madeBy: by }, context);
 			const group = await things.makeGroup({ name: "g", managedBy: { kind: "people" } }, context);
@@ -110,9 +107,9 @@ describe("the plans of the things store's queries", () => {
 			await notes.setOrder({ notebook, order: "oldest" }, context);
 			const people = await host.get(People, {}, context);
 			await things.setDefaultApp({ app: ids.view("test.home") }, context);
-			const T = "p4.things.store:p4.things";
+			const T = "pi.things.store:pi.things";
 			const cases: readonly (readonly [string, readonly Read[], string | undefined])[] = [
-				["p4.things.one", first(things.things.one, { thing: idList[0]! }), undefined],
+				["pi.things.one", first(things.things.one, { thing: idList[0]! }), undefined],
 				["things.ofIds", pages(things.things.ofIds, { things: [idList[0]!, idList[1]!, "none"] }), undefined],
 				[
 					"things.ofMaker",
@@ -121,11 +118,7 @@ describe("the plans of the things store's queries", () => {
 				],
 				["workspaces.one", first(things.workspaces.one, { workspace: team }), undefined],
 				["workspaces.children", pages(things.workspaces.children, { parent: pi }), `${T}.workspaces:children`],
-				[
-					"workspaces.ofKind",
-					first(things.workspaces.ofKind, { kind: ids.kind("p4.things.plain") }),
-					`${T}.workspaces:by_name`,
-				],
+				["workspaces.ofKind", first(things.workspaces.ofKind, { kind: TestArea.name }), `${T}.workspaces:by_name`],
 				["places.one", first(things.places.one, { thing: idList[0]! }), undefined],
 				["places.here", pages(things.places.here, { workspace: team }), `${T}.places:by_workspace`],
 				["roles.at", pages(things.roles.at, { at: team }), undefined],
@@ -153,20 +146,20 @@ describe("the plans of the things store's queries", () => {
 				[
 					"notes.ofNotebook newest",
 					pages(notes.notes.ofNotebook, { notebook, order: "newest" }),
-					"p4.notes.store:p4.notes.rows:by_time",
+					"pi.notes.store:pi.notes.rows:by_time",
 				],
 				[
 					"notes.ofNotebook oldest",
 					pages(notes.notes.ofNotebook, { notebook, order: "oldest" }),
-					"p4.notes.store:p4.notes.rows:by_time",
+					"pi.notes.store:pi.notes.rows:by_time",
 				],
 				["orders.ofNotebook", first(notes.orders.ofNotebook, { notebook }), undefined],
 			];
 			await assertPlans(recording, cases);
 			// A move's report and the move (ERNDL-1343): the report's archived-below read seeks index `archived_paths`
 			// (`archived` an equality, the subtree's path range in its order: Astra, round 1), and no read sorts.
-			const moving = await plain("moving", team);
-			await plain("below", moving);
+			const moving = await area("moving", team);
+			await area("below", moving);
 			const movePlans = await plansOf(async () => {
 				await things.moveReport({ parent: team, workspace: moving, to: other }, context);
 				await things.moveWorkspace({ parent: team, workspace: moving, to: other }, context);
@@ -183,7 +176,7 @@ describe("the plans of the things store's queries", () => {
 				}
 			}
 			// The writes that look rows up.
-			const sub = await plain("sub", team);
+			const sub = await area("sub", team);
 			await things.make({ kind: Board.name, name: "b", workspace: sub, input: {}, by }, context);
 			for (const write of [
 				() => things.remove({ workspace: pi, thing: idList[2]! }, context),
@@ -204,7 +197,7 @@ describe("the plans of the things store's queries", () => {
 					await eventually(
 						() =>
 							unrecorded(
-								`SELECT count(*) AS n FROM chord_documents WHERE namespace = 'chord.jobs' AND kind = 'p4.things.remove' AND retired_at IS NULL`,
+								`SELECT count(*) AS n FROM chord_documents WHERE namespace = 'chord.jobs' AND kind = 'pi.things.remove' AND retired_at IS NULL`,
 							).get()!.n,
 						(n) => n === 0,
 					);
@@ -223,10 +216,10 @@ describe("the plans of the things store's queries", () => {
 			// An archive and its restore (a session with its agent put in elsewhere, a board, a mark): every read searches
 			// by the subtree's path, a key or an index of the written column, never index `live` by `archivedAt` alone
 			// (that walks every live row).
-			const kids = await plain("kids", other);
+			const kids = await area("kids", other);
 			const session = await things.makeWorkspace(
 				{
-					kind: ids.kind("p4.things.plain"),
+					kind: TestArea.name,
 					workspace: kids,
 					name: "s",
 					input: {},
@@ -263,9 +256,13 @@ describe("the plans of the things store's queries", () => {
 				!guestPlans.some((plan) => plan.some((step) => /by_manager|outside_of/.test(step))),
 				guestPlans.map((plan) => plan.join(" | ")).join("\n"),
 			);
-			// Of everything read since the start, no table of the store is read whole.
+			// Of everything read since the start, no table of the store is read whole, but version 1's pending secrets,
+			// which the store moves into `secrets` as it goes live (`movePendingSecrets`): empty after the first start.
 			const scans = [...ever].filter(
-				(sql) => sql.includes(`"${T}.`) && plan(sql).some((step) => /^SCAN t( |$)/.test(step)),
+				(sql) =>
+					sql.includes(`"${T}.`) &&
+					!sql.includes(`"${T}.pending-secrets"`) &&
+					plan(sql).some((step) => /^SCAN t( |$)/.test(step)),
 			);
 			assert.deepEqual(scans, []);
 			people.release();

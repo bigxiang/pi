@@ -6,12 +6,13 @@
 // dropped); every component naming one session shares one wire hold, and only the last one leaving arms its release,
 // 30 s later (the page's long timers held by the test's scheduler, then fired: the release goes out on the wire). The
 // hidden-names rule itself is `Workspace`'s admission (`workspace-object.test.ts`); here it is seen through the page's
-// own holds. A plain workspace below Pi stands in for the session: p4 has no sessions kind yet, and the rule is
+// own holds. A workspace below Pi stands in for the session: p4 has no sessions kind yet, and the rule is
 // `Workspace`'s, whatever the workspace's kind. Skipped without `P4_BROWSER_TESTS=1` and `CHROMIUM_BIN`.
 
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import { BROWSER_SKIP, ids } from "@earendil-works/p4/v1/testing";
+import { BROWSER_SKIP } from "@earendil-works/p4/v1/testing";
+import { Place } from "../../../test/plugins/places/contract.ts";
 import { BY, closeChecked, type HooksWorld, hooksWorld } from "./hooks-world.ts";
 
 let w: HooksWorld;
@@ -19,10 +20,7 @@ let w: HooksWorld;
 /** A session (a workspace below Pi) named `name`, with Anna put in when `present`. */
 async function session(name: string, present: boolean) {
 	return w.store(async (s, ctx) => {
-		const made = await s.makeWorkspace(
-			{ kind: ids.kind("p4.things.plain"), workspace: w.pi, name, input: {}, by: BY },
-			ctx,
-		);
+		const made = await s.makeWorkspace({ kind: Place.name, workspace: w.pi, name, input: {}, by: BY }, ctx);
 		if (present)
 			await s.setRole(
 				{ workspace: made, party: { kind: "person", person: w.anna }, role: "editor", source: BY, by: BY },
@@ -111,7 +109,7 @@ describe("useNames and useAgentName, in a browser", { skip: BROWSER_SKIP }, () =
 		await w.page.browser.wait(`document.querySelectorAll("[data-agent]").length === 3`);
 		await named("Deploy fix");
 		const holds = (await w.holds()).filter(
-			(hold) => hold.contract === "p4.things.workspace" && hold.params.includes(s),
+			(hold) => hold.contract === "pi.things.workspace" && hold.params.includes(s),
 		);
 		assert.equal(holds.length, 1, "one wire hold for the three");
 		const id = holds[0]!.id;

@@ -61,7 +61,7 @@ export async function codingWorld(
 	};
 	const page = await openPage(
 		{
-			plugins: [TEST_MODEL_PROVIDER, ...plugins],
+			plugins: [TEST_MODEL_PROVIDER, "test/plugins/places", ...plugins],
 			leaveOut,
 			viewport,
 			colorScheme,
@@ -98,7 +98,7 @@ export async function codingWorld(
 		page,
 		...made,
 		store: (write) => page.server.host.root(async (ctx) => write(await ctx.get(ThingsStore, {}), ctx), context),
-		at: (path) => pathTo(path, "?app=p4.coding.app"),
+		at: (path) => pathTo(path, "?app=pi.coding.app"),
 		close: () => page.close(context),
 	};
 }

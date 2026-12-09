@@ -1,4 +1,4 @@
-// The tree's writes (`tree.ts`): Pi, the one root, from the first start; a plain workspace made by server code (its
+// The tree's writes (`tree.ts`): Pi, the one root, from the first start; a workspace made by server code (its
 // line with its kind, name and path, no thing row; its maker's Admin row there, a person's or an agent's; a session
 // kind's own agents' Editor row; a leaf parent refused); a thing made with its one place and its maker's Admin row;
 // moved, its place changes and nothing else; removed, it is deleted (its role rows and switches everywhere, then its
@@ -35,6 +35,7 @@ import {
 	resetFixed,
 	Seeded,
 	SPACES_PLUGIN,
+	TestArea,
 	TestLeaf,
 	TestRoom,
 	TestSession,
@@ -57,9 +58,9 @@ beforeEach(async () => {
 
 afterEach(() => w.close(context));
 
-/** A plain workspace named `name` under `parent`, made by `by`. */
+/** A workspace named `name` under `parent`, made by `by`. */
 function plain(parent: WorkspaceId, name: string, by: Source = BY) {
-	return store.makeWorkspace({ kind: ids.kind("p4.things.plain"), workspace: parent, name, input: {}, by }, context);
+	return store.makeWorkspace({ kind: TestArea.name, workspace: parent, name, input: {}, by }, context);
 }
 
 /** A board named `name` in `workspace`, made by `by`. */
@@ -99,17 +100,17 @@ const placesOf = (thing: ThingId) =>
 		.map((row) => String(row.workspace));
 
 describe("the tree", () => {
-	it("starts with Pi, the one root; a plain workspace is made under one that exists", async () => {
+	it("starts with Pi, the one root; a workspace is made under one that exists", async () => {
 		const roots = (await store.workspaces.children.page({ parent: NO_PARENT }, 10, context)).items;
 		assert.deepEqual(
 			roots.map(({ workspace, kind, name }) => [workspace, kind, name]),
-			[[pi, "p4.things.pi", "Pi"]],
+			[[pi, "pi.things.pi", "Root"]],
 		);
 		const team = await plain(pi, "Team");
 		const [row] = (await store.workspaces.one.page({ workspace: team }, 1, context)).items;
 		assert.deepEqual(row, {
 			workspace: team,
-			kind: ids.kind("p4.things.plain"),
+			kind: TestArea.name,
 			name: "Team",
 			opensWith: null,
 			parent: pi,
@@ -121,7 +122,7 @@ describe("the tree", () => {
 		});
 		await assert.rejects(plain(ids.workspace("nowhere"), "x"), /no workspace nowhere/);
 		// After a reload of the plugin Pi is still the one root.
-		await w.reload("p4.things", context);
+		await w.reload("pi.things", context);
 		const again = await w.host.get(ThingsStore, {}, context);
 		assert.equal((await again.workspaces.children.page({ parent: NO_PARENT }, 10, context)).items.length, 1);
 	});
@@ -205,7 +206,7 @@ describe("making, moving and removing a thing", () => {
 			(hooks) => hooks.includes(`deleted ${thing}`),
 		);
 		await eventually(
-			() => w.runs("p4.things.retire"),
+			() => w.runs("pi.things.retire"),
 			(count) => count === 0,
 		);
 	});

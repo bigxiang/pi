@@ -1,5 +1,5 @@
 // An acting kind's tools (`thing-tools.ts`, target §6, §19) on a worker host with the things plugin's worker facet:
-// `thingTools` and `workspaceTools` both go into `p4.things.kind-tools`, keyed by the kind's name, every call of a
+// `thingTools` and `workspaceTools` both go into `pi.things.kind-tools`, keyed by the kind's name, every call of a
 // setup in one contribution; a second declaration for one kind (another plugin's, or the same setup's) is reported and
 // the first by plugin name keeps it. Types: a `defineTool` declaration without `direct`, typed by its parameters and
 // with its output schema, is a `KindTool` with no cast; a direct one, or one without a schema, is not.
@@ -14,7 +14,6 @@ import {
 	type HostError,
 	obj,
 	type P4Principal,
-	Plain,
 	type PluginFacet,
 	str,
 } from "@earendil-works/p4/v1";
@@ -37,7 +36,7 @@ afterEach(async () => {
 async function workerHost(more: readonly PluginFacet<P4Principal>[]): Promise<Host<P4Principal>> {
 	host = createHost<P4Principal>({ readyTimeout: 2000, onError: (error) => errors.push(error) });
 	const loaded = await host.load(
-		[...workerBase(() => host!), { name: "p4.things", facet: thingsWorker }, ...more],
+		[...workerBase(() => host!), { name: "pi.things", facet: thingsWorker }, ...more],
 		context,
 	);
 	assert.deepEqual(loaded.failed, []);
@@ -54,11 +53,11 @@ const read = defineTool({
 	execute: async ({ board }) => ({ output: [{ type: "text", text: board }], structuredOutput: board }),
 });
 
-/** A plain workspace's make tool (the tools builder gets the session's objects). */
+/** An area's make tool (the tools builder gets the session's objects). */
 const make = (objects: SessionObjects) =>
 	defineTool({
 		name: "make",
-		description: "Makes a plain workspace.",
+		description: "Makes an area.",
 		parameters: obj({ name: str() }),
 		structuredOutputSchema: str(),
 		execute: async ({ name }) => ({ output: [], structuredOutput: `${name} in ${String(objects.here)}` }),
@@ -72,8 +71,7 @@ describe("an acting kind's tools", () => {
 		});
 		const worker = await workerHost([{ name: "test-board", facet }]);
 		const tools = (await worker.registry(KindTools, context)).value;
-		// The things plugin's own (Plain's) beside the test's.
-		assert.deepEqual([...tools.keys()].sort(), [Board.name, Plain.name, TestArea.name].sort());
+		assert.deepEqual([...tools.keys()].sort(), [Board.name, TestArea.name].sort());
 		assert.equal(tools.get(Board.name)?.plugin, "test-board");
 		assert.deepEqual(
 			tools
