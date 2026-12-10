@@ -2,9 +2,20 @@
 
 ## [Unreleased]
 
+### Added
+
+- Added a one-time Radius intro on the first fullscreen start: the pi logo morphs into the Radius logo and Radius's features show one at a time. Enter or a click starts `/login radius`; users already signed in to Radius get no sign-up offer. It plays once and records `radiusIntroShown` in `~/.pi/agent/settings.json`; remove that key to see it again.
+
+### Changed
+
+- The system prompt now names the model it is sent to in a `model` section, which follows model switches. Without it, Qwen4 35B A3B skipped reasoning on about half of its agent turns.
+- Radius now defaults to `deepseek-v4.1-flash`; the `balanced` virtual model was retired.
+
 ### Fixed
 
 - Fixed the exported session header (`/export`, `/share`, `--export`) to count the same token and cost usage as `/session`: tool results, cache warming, compactions and branch summaries, not only assistant replies ([#12762](https://github.com/earendil-works/pi/issues/12762), [#12763](https://github.com/earendil-works/pi/pull/12763) by [@acmerfight](https://github.com/acmerfight))
+- Fixed `pi update` on Bun global installs resetting a launcher edited to run pi on Bun (`#!/usr/bin/env bun`) back to Node; the update now keeps the Bun shebang
+- Fixed pi hanging on exit, `/reload`, or disabling an MCP server when a stdio server's launcher exited and left a process holding its output open; closing now gives up after about 2.5 seconds ([#12749](https://github.com/earendil-works/pi/issues/12749))
 
 ## [1.9.0] - 2026-12-09
 
