@@ -105,7 +105,12 @@ A things module's test imports `@earendil-works/p4/v1` first.
 A test writes its ids through `ids`, never a bare literal where a brand belongs (the compiler refuses one: names.md
 "Ids, keys and fields"); a key comes from its key function (`partyKey({ kind: "person", person })`), a constant from its
 owner (`NO_PARENT`, `NO_TIME`). `/v1/testing` is not available to a plugin's facets, a test plugin's included: a test
-plugin makes its ids where they come in (the page's address, a command's text), with one cast and its why.
+plugin makes its ids where they come in (the page's address, a command's text), with one cast and its why. A test
+plugin (`test/plugins/<name>/`) is bundled as any plugin: what it imports by path, also through a shared helper,
+becomes its own copy, so it takes the base's code through `/v1*` and nothing `/v1*` reaches by path (a second page host
+no page binds; `test/api-surface.test.ts`). A value only the base names comes from the test (`floodHeld` hands
+`test/plugins/held-flood` the hold cap with its event); a contract of `/v1/testing` (`Place`) is a copy like any
+plugin's contract.
 
 ## The rules
 
@@ -147,6 +152,8 @@ plugin makes its ids where they come in (the page's address, a command's text), 
       one must fail and print `fails`, the rule's own assertion message (`"the workspace's Settings shows its
       General"`); a failure elsewhere counts as `ELSEWHERE`, not caught. A `fails` text the passing run prints is refused.
     - Each case times out at two minutes, as in `npm test`: a mutant that hangs a wait prints its failure.
+    - A rule's `find` stays in its file exactly once: a change that moves the code updates the rule in the same commit.
+      `--check` checks every rule's `find` and runs nothing; `test/mutation-paths.test.ts` runs it over every runner.
 
 ## A kind's tests
 

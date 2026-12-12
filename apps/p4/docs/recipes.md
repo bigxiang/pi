@@ -1212,10 +1212,11 @@ See: target [§8](target-api.md#makes-and-make), [§18](target-api.md#18-reusing
 
 ### I want to give a person a role, invite, and remove them
 
-Share (Admin) on a workspace gives `setRole`, `unsetRole`, `setPrivate`, `invite`, `revokeInvite` and `makeGroup` on
-its `Workspace`: a party (a person, a group, or one session's agents) given a rung here or on one thing here
-(`"none"` takes them out here and below), its row removed ("Use inherited"), and an invite link giving a rung, whose
-secret is only in its fragment. Hold the workspace as the person doing it and narrow by the tick.
+Share (Admin) on a workspace gives `setRole`, `unsetRole`, `setPrivate`, `invite`, `revokeInvite`, `makeGroup` and
+`removeGroup` (a group the caller manages) on its `Workspace`: a party (a person, a group, or one session's agents)
+given a rung here or on one thing here (`"none"` takes them out here and below), its row removed ("Use inherited"), and
+an invite link giving a rung, whose secret is only in its fragment. Hold the workspace as the person doing it and narrow
+by the tick.
 
 ```ts
 // rc-ops/test/ops.test.ts
@@ -1698,6 +1699,7 @@ export function TeamBoard({ workspace }: WorkspaceViewProps<undefined>) {
 - A row's `fixed`, `available` and `from` say what to offer: no Remove on a fixed thing, where it comes from with
   `<FromLabel from={row.from} />` (`null`: set here).
 - `kind` takes a kind or an interface token; the hook sends its name.
+- The answer is one object per change of the list (page.md, "Identity"): the sort above runs once per list.
 
 See: target [§14](target-api.md#14-lists-finding-things).
 

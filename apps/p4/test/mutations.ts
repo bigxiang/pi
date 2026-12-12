@@ -7,6 +7,23 @@ import { type Mutation, mutate } from "./mutate.ts";
 /** The mutations, one per rule the design names. */
 const MUTATIONS: readonly Mutation[] = [
 	{
+		rule: "useSheet's isOpen asks the coordinator at the call (ERNDL-1732, in a browser)",
+		file: "src/api/v1/web/sheet.ts",
+		find: `(id: string) => sheets.isOpen(\`\${owner}:\${id}\`), [sheets, owner]`,
+		// The keys of the render that made it: what an `ended` after Back would read.
+		replace: `(id: string) => keys.includes(\`\${owner}:\${id}\`), [keys, owner]`,
+		tests: ["test/hook-fresh.test.ts"],
+		fails: "isOpen in ended reads the outer sheet closed",
+	},
+	{
+		rule: "useSheet answers a new object when its own sheets open or close (ERNDL-1732, in a browser)",
+		file: "src/api/v1/web/sheet.ts",
+		find: "[open, close, isOpen, keys]",
+		replace: "[open, close, isOpen]",
+		tests: ["test/hook-fresh.test.ts"],
+		fails: "a memo keyed on useSheet reads its sheet open",
+	},
+	{
 		rule: "the language follower reads the person's saved preference",
 		file: "plugins/chrome/server.ts",
 		find: "([current]) => readPreferenceValue(Language, current)",
@@ -443,6 +460,30 @@ const MUTATIONS: readonly Mutation[] = [
 		replace: "if (env === undefined) return prepareOutput(out, force);\n\tif (env === undefined) throw new Error(",
 		tests: ["test/release-local.test.ts"],
 		fails: "the preflight refuses a workspace without pi-env",
+	},
+	{
+		rule: "a release's install hoists a package whose name comes at one version, as npm does",
+		file: "scripts/release-lock.ts",
+		find: "versions.get(name)!.size === 1 || ",
+		replace: "",
+		tests: ["test/release-lock.test.ts"],
+		fails: "the install's places",
+	},
+	{
+		rule: "a release's install refuses a tree in which a dependency finds another version than in the repository",
+		file: "scripts/release-lock.ts",
+		find: "if (resolveFrom(packages, placeOf(from), name) !== placeOf(found)) {",
+		replace: "if (false) {",
+		tests: ["test/release-lock.test.ts"],
+		fails: "a tree that resolves another version is refused",
+	},
+	{
+		rule: "a release's install skips an optional package the lock does not hold",
+		file: "scripts/release-lock.ts",
+		find: "if (Object.hasOwn(optional, name)) continue;",
+		replace: "",
+		tests: ["test/release-lock.test.ts"],
+		fails: "@esbuild/linux-x64, which the lock does not hold",
 	},
 	{
 		rule: "ERNDL-1547: the agent form writes a declared name's '-' as '_'",

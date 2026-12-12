@@ -26,7 +26,7 @@ import {
 	type WorkspaceId,
 } from "@earendil-works/p4/v1";
 import { type OnPiece, plugin, type Target, useHost } from "@earendil-works/p4/v1/web";
-import { type ComponentType, type ReactElement, type ReactNode, useCallback, useState } from "react";
+import { type ComponentType, type ReactElement, type ReactNode, useCallback, useMemo, useState } from "react";
 import { type MakeFields, makeThrough } from "./held-make.ts";
 import type { AnyKind, ThingKind } from "./kind.ts";
 import type { ListKind } from "./lists-page.ts";
@@ -512,7 +512,8 @@ export function useAction(): Action {
 		},
 		[errorText],
 	);
-	return { pending: running > 0, error, run };
+	const pending = running > 0;
+	return useMemo(() => ({ pending, error, run }), [pending, error, run]);
 }
 
 /**

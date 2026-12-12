@@ -22,6 +22,7 @@ import {
 	reportError,
 	withAbortSignal,
 } from "../index.ts";
+import { answerCache } from "./answer-cache.ts";
 
 /** How long a reference no component uses stays held. */
 export const HELD_LINGER_MS = 30_000;
@@ -83,7 +84,7 @@ export function useHeldOutcome<C extends Contract>(
 			setLease({ store, Type, key, outcome: { kind: "refused", error: taken.error } });
 			return taken.give;
 		}
-		setLease({ store, Type, key, outcome: { kind: "held", ref: taken.ref } });
+		setLease({ store, Type, key, outcome: heldOf(taken.ref) });
 		return taken.give;
 	}, [store, Type, key, follows]);
 	if (key === undefined) return NONE;
@@ -92,8 +93,20 @@ export function useHeldOutcome<C extends Contract>(
 	// Before this component's own take (its first render, or new params): what the page holds already, so a screen
 	// reopened within the linger renders at once.
 	const peeked = store.peek(Type, key);
-	return peeked === undefined ? NONE : { kind: "held", ref: peeked };
+	return peeked === undefined ? NONE : heldOf(peeked);
 }
+
+/**
+ * The outcome holding a reference: one per reference, so the peek before a component's own take and the take itself
+ * answer the same, and every reader of the reference gets it.
+ */
+function heldOf<C extends Contract>(ref: Reference<C>): HeldOutcome<C> {
+	// Filed under the reference itself: the outcome holds that `Reference<C>`.
+	return heldOutcomes(ref) as HeldOutcome<C>;
+}
+
+/** Each reference's held outcome, kept as long as the reference. */
+const heldOutcomes = answerCache((ref: object) => ({ kind: "held", ref }) as const);
 
 const NONE = { kind: "none" } as const;
 

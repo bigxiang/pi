@@ -36,6 +36,7 @@ import {
 	AddThing,
 	ConfirmSheet,
 	LockIcon,
+	locatedThing,
 	MoveDialog,
 	type Names,
 	RowHeading,
@@ -64,7 +65,7 @@ import { type RefObject, useLayoutEffect, useRef, useState } from "react";
 import { ErrorLine } from "./error-line.tsx";
 import { OpensWithRow, useOpensWithChoices, viewOpensWith } from "./opens-with-choice.tsx";
 import { page } from "./page-messages.ts";
-import { SettingsUp } from "./settings-up.tsx";
+import { SETTINGS, SettingsUp } from "./settings-up.tsx";
 import { ShareRows } from "./share-rows.tsx";
 import { useShareTicks } from "./share-ticks.ts";
 import styles from "./thing-settings.module.css";
@@ -105,8 +106,10 @@ function Face({
 	const faces = useThingFaces();
 	const root = useRef<HTMLDivElement>(null);
 	const drawn = useDrawn(root, pages === undefined || people.kind === "loading");
-	if (located.kind !== "ready" || located.placement === "people" || located.placement === "workspace") return null;
-	const { row, path } = located;
+	if (located.kind !== "ready") return null;
+	const row = locatedThing(located);
+	if (row === undefined) return null;
+	const { path } = located;
 	const here = row.from === null;
 	const page = pages?.get(row.kind)?.value;
 	const face = faces(row.kind);
@@ -498,6 +501,3 @@ function Confirm({
 		/>
 	);
 }
-
-/** The Settings face, as a view host takes it. */
-const SETTINGS = { kind: "settings" } as const;
