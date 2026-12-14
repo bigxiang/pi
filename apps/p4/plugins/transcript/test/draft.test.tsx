@@ -1,14 +1,16 @@
 // A person's draft (`draft.ts`) on page stand-ins: its data in the transcript's page slot, by person and draft key, so
 // a reload of the plugin (a new declaration of the slot) finds the words, the refused sends put back and the send
-// count; written to localStorage under the plugin's own key and read back at the first read, a stored draft the chips'
-// schema refuses dropped; a refused send comes back before what was written since, in the order sent.
+// count; written to localStorage under the plugin's own key and read back at the first read (a chip's JSON subject as
+// it was), a stored draft the chips' schema refuses dropped; a refused send comes back before what was written since, in the order sent.
 
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/p4/v1";
+import type { MentionTypeName } from "@earendil-works/p4/v1/mentions";
 import { ids } from "@earendil-works/p4/v1/testing";
 import { type PageStandIns, pageStandIns } from "@earendil-works/p4/v1/testing/page";
 import { plugin, type SlotValue, slotOf } from "@earendil-works/p4/v1/web";
+import type { MentionChip } from "@earendil-works/p4/v1/web/mentions";
 import { waitFor } from "@testing-library/dom";
 import { useSyncExternalStore } from "react";
 import type { Message } from "../chips.tsx";
@@ -96,6 +98,51 @@ describe("a draft", () => {
 		page.render(<Probe />);
 		await waitFor(() => assert.ok(store !== undefined));
 		assert.deepEqual(store!.read().value, []);
+		assert.deepEqual(page.errors, []);
+	});
+
+	// Page audit round 2 (transcript-a P6): two sends whose uploads failed came back as messages taken back, each before
+	// the others (the later send first) and each taking the focus as the transcript's Edit does.
+	it("puts sends that couldn't go back in the order sent, with no failure and no focus request", async () => {
+		page = await opened();
+		page.render(<Probe />);
+		await waitFor(() => assert.ok(store !== undefined));
+		const drafts = store!;
+		let focused = 0;
+		const stop = drafts.onTakenBack(() => focused++);
+		drafts.edit(["first"]);
+		const one = drafts.sent();
+		drafts.edit(["second"]);
+		const two = drafts.sent();
+		drafts.edit(["later"]);
+		drafts.returned(["second"] satisfies Message, two);
+		drafts.returned(["first"] satisfies Message, one);
+		await waitFor(() => assert.equal(page!.screen.getByText(/later/).textContent, "first\nsecond\nlater"));
+		assert.equal(drafts.read().failure, undefined);
+		assert.equal(focused, 0);
+		stop();
+		assert.deepEqual(page.errors, []);
+	});
+
+	it("keeps a mention chip with a nested subject as it was, through storage", async () => {
+		page = await opened();
+		page.render(<Probe />);
+		await waitFor(() => assert.ok(store !== undefined));
+		const chip: MentionChip = {
+			kind: "mention",
+			id: "c1",
+			label: "notes.md",
+			type: "pi.files.file" as MentionTypeName,
+			subject: { machine: "m1", path: "/code/notes.md", lines: [3, 20], from: null, whole: false },
+		};
+		const value: Message = ["see ", chip];
+		store!.edit(value);
+		await page.close(context);
+		store = undefined;
+		page = await opened({ [KEY]: window.localStorage.getItem(KEY) ?? "" });
+		page.render(<Probe />);
+		await waitFor(() => assert.ok(store !== undefined));
+		assert.deepEqual(store!.read().value, value);
 		assert.deepEqual(page.errors, []);
 	});
 });

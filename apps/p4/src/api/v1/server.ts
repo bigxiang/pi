@@ -153,12 +153,15 @@ export { WebSocket } from "ws";
 export { callerKey } from "../../app.ts";
 export { type PiEnvDaemons, piEnvDaemons } from "../../daemons.ts";
 // Data staged to replace this Pi's, taken at the next start (`ServerRuntime.restart`): a restore's.
-export { completeStaged, stagedDir } from "../../files.ts";
+export { completeStaged, stagedDir, unmarkStaged } from "../../files.ts";
+// The one minting point of a placed folder (`FolderPath`): a typed path as its machine spells it, through its env.
+export { placedFolder } from "../../placed-folder.ts";
 export { callerOf, callerOfPrincipal } from "../../things/callers.ts";
 export {
 	abortWhenLost,
 	Gives,
 	givesTo,
+	HasWorkspaceOfKind,
 	OneThing,
 	OwnerAccess,
 	People,
@@ -166,6 +169,7 @@ export {
 	type PersonsRemovedStep,
 	Redeemed,
 	RefusalReason,
+	RestoreId,
 	Spent,
 	type ThingCleanup,
 	ThingCleanups,

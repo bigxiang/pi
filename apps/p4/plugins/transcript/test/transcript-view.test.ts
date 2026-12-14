@@ -418,6 +418,55 @@ describe("the transcript on a page", { skip: BROWSER_SKIP }, () => {
 				assert.match(answer.time, /^\d{2}:\d{2}$/);
 			});
 
+			// Blink reports an inherited `user-select` as the element's computed value, and reads `-webkit-user-select` as
+			// an alias of `user-select`: the prefix Safari needs is not seen here.
+			it("selects what was said and answered, code and the draft; never the page, a message's or an answer's chrome", async () => {
+				await w.show(deploy);
+				await w.shows('[data-transcript-answer="final"] [data-transcript-markdown] [data-code-snippet] button');
+				await w.shows("[data-transcript-user] time");
+				await w.shows("[data-composer] [data-message]");
+				const selects = await read<Record<string, string | null>>(
+					w,
+					`(() => {
+						const answer = [...document.querySelectorAll('[data-transcript-answer="final"]')].at(-1);
+						const user = document.querySelector("[data-transcript-user]");
+						const of = (element) => (element === null ? null : getComputedStyle(element).userSelect);
+						const code = document.body.appendChild(document.createElement("code"));
+						const button = document.body.appendChild(document.createElement("button"));
+						const label = button.appendChild(document.createElement("code"));
+						const drawn = {
+							page: of(document.body),
+							answer: of(answer.querySelector("[data-transcript-markdown] p")),
+							answerCode: of(answer.querySelector("[data-transcript-markdown] [data-code-snippet] code")),
+							answerCodeCopy: of(answer.querySelector("[data-transcript-markdown] [data-code-snippet] button")),
+							answerTime: of(answer.querySelector("time")),
+							answerCopy: of(answer.querySelector('[aria-label="Copy answer"]')),
+							said: of(user.querySelector("p")),
+							saidTime: of(user.querySelector("time")),
+							draft: of(document.querySelector("[data-composer] [data-message]")),
+							code: of(code),
+							buttonCode: of(label),
+						};
+						code.remove();
+						button.remove();
+						return drawn;
+					})()`,
+				);
+				assert.deepEqual(selects, {
+					page: "none",
+					answer: "text",
+					answerCode: "text",
+					answerCodeCopy: "none",
+					answerTime: "none",
+					answerCopy: "none",
+					said: "text",
+					saidTime: "none",
+					draft: "text",
+					code: "text",
+					buttonCode: "none",
+				});
+			});
+
 			// Astra, the 4d05188c9 look: Copy on an answer took the focus from the draft; Ramiz's keeps the caret there.
 			it("Copy on an answer leaves the focus in the draft", async () => {
 				const copying = await w.session("Copying");
@@ -1099,6 +1148,57 @@ describe("the transcript on a page", { skip: BROWSER_SKIP }, () => {
 				assert.equal(await read(w, TO_END_SHOWN), true, "the reader's late wheel turn left the end");
 			});
 
+			// Page audit round 2 (transcript-a P10): with no scroll of the list's own outstanding (-1), a jump to 0 read as
+			// one of its own (|0 - -1| <= 1): the list went on following and the next layout pinned the end again.
+			it("from the end, the reader's jump to the first pixel leaves the end", async () => {
+				const jump = await w.session("Jump to the top");
+				await w.writer(jump, (probe) => probe.seed({ from: w.reader, count: 60 }, context));
+				await w.show(jump);
+				await w.shows("[data-composer]");
+				assert.equal((await rested(w)).atEnd, true, "at the end");
+				await read(
+					w,
+					`(() => {
+						const s = document.querySelector("[data-transcript-scroller]");
+						s.dispatchEvent(new KeyboardEvent("keydown", { key: "Home" }));
+						s.scrollTop = 0;
+						return true;
+					})()`,
+				);
+				await w.page.browser.wait(TO_END_SHOWN);
+				const top = await rested(w);
+				assert.equal(top.atEnd, false, "stayed where the reader jumped");
+			});
+
+			// Page audit round 2 (transcript-a P11): a press stopping the to-end glide left the button shown but inert,
+			// and the list following an end the reader had left.
+			it("a press that stops the to-end glide leaves the button working", async () => {
+				const glide = await w.session("Stopped glide");
+				await w.writer(glide, (probe) => probe.seed({ from: w.reader, count: 60 }, context));
+				await w.show(glide);
+				await w.shows("[data-composer]");
+				await rested(w);
+				await wheel(w.page.browser, -3000);
+				await w.page.browser.wait(TO_END_SHOWN);
+				await rest(w.page.browser);
+				await read(
+					w,
+					`new Promise((resolve) => {
+						const s = document.querySelector("[data-transcript-scroller]");
+						document.querySelector(${JSON.stringify(TO_END)}).click();
+						requestAnimationFrame(() => {
+							s.dispatchEvent(new PointerEvent("pointerdown"));
+							resolve(true);
+						});
+					})`,
+				);
+				const stopped = await rested(w);
+				assert.equal(stopped.atEnd, false, "the glide stopped short of the end");
+				assert.equal(await read(w, TO_END_SHOWN), true, "the button shows");
+				await backToTheEnd(w.page.browser);
+				assert.equal((await scrolled(w.page.browser)).atEnd, true, "and takes the list to the end");
+			});
+
 			it("a step's thinking streaming after tool calls: the list is as tall as its rows, and no to-end button at the end", async () => {
 				const steps = await w.session("Steps");
 				await w.show(steps);
@@ -1715,7 +1815,15 @@ describe("the transcript on a page", { skip: BROWSER_SKIP }, () => {
 						: row.querySelector("[data-transcript-user]") !== null ? ["message"]
 						: [])`,
 				);
-				assert.deepEqual(rows, ["message", "line", "results: done: two", "line", "answer", "results: done: one"]);
+				// The results after the answer under their heading, the card's summary; the one in place without.
+				assert.deepEqual(rows, [
+					"message",
+					"line",
+					"results: done: two",
+					"line",
+					"answer",
+					"results: Probed oncedone: one",
+				]);
 				assert.equal(
 					await read(w, `document.querySelector("[data-transcript-activity] [data-probe-result]") === null`),
 					true,
