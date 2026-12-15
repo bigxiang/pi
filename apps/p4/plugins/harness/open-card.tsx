@@ -1,17 +1,10 @@
-// The agents' `open` tool's card (ERNDL-1314; target §18, "Tool cards"): an item card (Elanor's `FileCard`, Max's
-// spec, as the Files panel's): the kind's icon, "Release checklist", "shown to Anna", Open; the thing named
-// and drawn by the reader's own view of it (`Locate`), so a reader not let in on it sees "Showed something", "Not
-// available" and no Open. `standalone`: a script's call shows as a row of its own after the script, so a script's
-// several shown things are a list of such cards. Open opens the thing in the session area around the transcript
-// (`useSessionSide`), focused; where there is none (the session's own view), the name and Open are links to the thing
-// (`useLinks`), so it opens as the person likes (a new tab, Copy link). `arrived`: when a
-// call ends while the asker's transcript is shown, the thing opens there without taking the focus; nobody else's opens
-// anything.
+// The agents' `open` tool's card (target §18, "Tool cards"): an item card (Elanor's `FileCard`, as the Files panel's).
+// The thing is named and drawn by the reader's own view of it, so a reader not let in on it sees "Showed something",
+// "Not available" and no Open. Without a session area, the name and Open are links, so it opens as the person likes.
+// On `arrived` every transcript that saw the call end opens the thing, without taking the focus.
 //
-// What a call says: its details while it is live (the thing and whom it was shown to: `OpenDetails`); once its script
-// settled, only its arguments (`{"thing":…}`) and its turn's author (`CardCall.turn`). Either way the thing is located
-// as the reader (`Located`): where it lives, and from the session only where that refuses (a guest of the session sees
-// a thing coming down to it).
+// A call's details (the thing) exist only while it is live; once its script settled, only its arguments. Either way the thing is located as the reader: where it lives, and from the session
+// only where that refuses (a guest of the session sees a thing coming down to it).
 
 import { Button, ButtonLink, FileCard } from "@earendil-works/elanor-react";
 import type { JsonValue, KindName, ManagedRow, ThingId, WorkspaceId } from "@earendil-works/p4/v1";
@@ -30,7 +23,7 @@ import {
 import { type CardCall, type ToolCard, useSessionSide } from "@earendil-works/p4/v1/web/transcript";
 import { messages } from "./messages.ts";
 import styles from "./open-card.module.css";
-import { detailsOf, openForAsker, thingArgument } from "./open-shown.ts";
+import { detailsOf, openForViewers, thingArgument } from "./open-shown.ts";
 
 /** The `open` tool's card. */
 export const OPEN_CARD: ToolCard = {
@@ -41,18 +34,16 @@ export const OPEN_CARD: ToolCard = {
 	result: ({ call }) => <Shown call={call} details={call.details} />,
 	callDetail: ({ call }) => <Shown call={call} details={call.details} />,
 	standalone: true,
-	arrived: openForAsker,
+	arrived: openForViewers,
 };
 
-/** A call's line: the thing as the reader sees it, whom it was shown to, and Open. */
+/** A call's line: the thing as the reader sees it, and Open. */
 function Shown({ call, details }: { readonly call: CardCall; readonly details: JsonValue | undefined }) {
 	const { t } = useMessages(messages);
 	const given = detailsOf(details);
 	const thing = given?.thing ?? thingOf(call);
-	const asker = given?.to.name ?? (call.turn?.kind === "person" ? call.turn.name : undefined);
 	if (call.status !== "done" || thing === undefined) return null;
-	const shown = asker === undefined ? t("cardShown") : t("cardShownTo", asker);
-	return <Located session={call.session} shown={shown} thing={thing} />;
+	return <Located session={call.session} shown={t("cardShown")} thing={thing} />;
 }
 
 /**
@@ -154,7 +145,7 @@ const PLACE = ["workspace"] as const;
 
 /**
  * A shown thing as an item card (Elanor's `FileCard`, as the Files panel's): the kind's icon, the thing's name (its
- * press opens it), "shown to Anna", and Open: in the session area around the transcript where there is one, else links
+ * press opens it), "shown", and Open: in the session area around the transcript where there is one, else links
  * to the thing.
  */
 function Line({

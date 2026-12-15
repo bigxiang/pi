@@ -9,27 +9,91 @@ import { type Mutation, mutate } from "../../../test/mutate.ts";
 const P = "plugins/providers";
 const A = "plugins/auth";
 
-const SELECT_SIGN_IN = `				if (!allowed(await read(provider, context))) throw refused();
-				const { token, metadata, source } = await saveSignInCredential(
-					{ person, attempt, flow, thing: provider, binding: "unbound" },
-					// The matched provider flow supplies pi-ai's credential, including account-specific fields.
-					async (credential) => ({
-						value: credential,
-						metadata: await signedIn(providerType, credential as Credential),
-					}),
-					context,
-				);
-				const selected = await self.tx(async (tx) => {
-					const row = await tx.get(rows, { provider });
-					if (!allowed(row)) return false;
-					const updated = { token, ...metadata, variable: variableOf(source) };
-					if (mode === "create") tx.put(rows, { provider, providerType, ...updated });
-					else tx.update(rows, { provider }, updated);
-					// The displaced token is the one we saw in this transaction, not the one before the vault write.
-					return { previous: row?.token };
-				}, context);`;
-
 const MUTATIONS: readonly Mutation[] = [
+	{
+		rule: "a login's own catalog fetches nothing while it must sign in again",
+		file: `${P}/account-catalog.ts`,
+		find: "if (state.signInAgain) this.#schedule.pause();\n\t\telse this.#schedule.resume();",
+		replace: "",
+		tests: [`${P}/test/account-catalog.test.ts`],
+		fails: "no fetch while it must sign in again",
+	},
+	{
+		rule: "a failed fetch's retry never delays a newer secret's fetch",
+		file: `${P}/account-catalog.ts`,
+		find: "this.#failed = { token, retryAt: Date.now() + OWN_RETRY_MS };\n\t\t\tthis.#reschedule(token, undefined);",
+		replace:
+			"this.#failed = { token, retryAt: Date.now() + OWN_RETRY_MS };\n\t\t\tthis.#schedule.dueAt(this.#failed.retryAt);",
+		tests: [`${P}/test/account-catalog.test.ts`],
+	},
+	{
+		rule: "a saved fetch never delays a newer pi.dev catalog's fetch",
+		file: `${P}/account-catalog.ts`,
+		find: "else if (saved !== undefined) this.#schedule.dueAt(this.#dueAt({ ...now, catalog: saved }));",
+		replace: "else if (saved !== undefined) this.#schedule.dueAt(saved.checkedAt + OWN_REFRESH_MS);",
+		tests: [`${P}/test/account-catalog.test.ts`],
+	},
+	{
+		rule: "a Radius login's catalog of another gateway is not shown",
+		file: `${P}/account-catalog.ts`,
+		find: "return catalog.source === source ? catalog : null;",
+		replace: "return catalog;",
+		tests: [`${P}/test/account-catalog.test.ts`],
+	},
+	{
+		rule: "OpenRouter's own catalog is fetched again when its pi.dev catalog is another",
+		file: `${P}/account-catalog.ts`,
+		find: 'if (this.#source.kind === "openrouter" && catalog.catalogAt !== state.catalogAt) return 0;',
+		replace: "",
+		tests: [`${P}/test/account-catalog.test.ts`],
+	},
+	{
+		rule: "a list of another secret is not shown",
+		file: `${P}/model-provider-account.ts`,
+		find: "return saved === undefined || saved.token !== login[0]?.token ? null : shownCatalog(saved.catalog, source);",
+		replace: "return saved === undefined ? null : shownCatalog(saved.catalog, source);",
+		tests: [`${P}/test/account-catalog.test.ts`],
+	},
+	{
+		rule: "a login's own catalog is saved only while its row selects the secret it was fetched with",
+		file: `${P}/model-provider-store.ts`,
+		find: "if (row?.token !== token) return false;\n\t\t\t\t\t\ttx.put(catalogs, { provider, token, catalog });",
+		replace: "tx.put(catalogs, { provider, token, catalog });",
+		tests: [`${P}/test/account-catalog.test.ts`],
+		fails: "refused for the secret it no longer selects",
+	},
+	{
+		rule: "a fetch that fails under a secret the login no longer selects is no failure",
+		file: `${P}/account-catalog.ts`,
+		find: "if (this.#state?.token !== token) {\n\t\t\t\tthis.#reschedule(token, undefined);\n\t\t\t\treturn SUPERSEDED;\n\t\t\t}",
+		replace: "",
+		tests: [`${P}/test/account-catalog.test.ts`],
+		fails: "the old key's failure is none to report",
+	},
+	{
+		rule: "OpenRouter's list is built from the shipped models' time while no pi.dev catalog is in use",
+		file: `${P}/provider-catalog.ts`,
+		find: "const NO_REMOTE: RemoteModels = { models: [], catalogAt: SHIPPED_AT };",
+		replace: "const NO_REMOTE: RemoteModels = { models: [], catalogAt: 0 };",
+		tests: [`${P}/test/account-catalog.test.ts`],
+		fails: "built from the shipped models",
+	},
+	{
+		rule: "a catalog left behind goes as the store opens",
+		file: `${P}/model-provider-store.ts`,
+		find: "if ((await read(provider, ctx))?.token !== token) stale.push(provider);",
+		replace: "",
+		tests: [`${P}/test/account-catalog.test.ts`],
+		fails: "gone as the store opened",
+	},
+	{
+		rule: "a login's own catalog goes with its login",
+		file: `${P}/model-provider-store.ts`,
+		find: "tx.delete(configs, { provider });\n\t\t\t\t\t\ttx.delete(catalogs, { provider });",
+		replace: "tx.delete(configs, { provider });",
+		tests: [`${P}/test/account-catalog.test.ts`],
+		fails: "gone with its login",
+	},
 	{
 		rule: "ERNDL-1612: models list the newest first among equal matches",
 		file: `${P}/model-mention-web.ts`,
@@ -123,8 +187,8 @@ const MUTATIONS: readonly Mutation[] = [
 	{
 		rule: "sign-in selects a new secret",
 		file: `${P}/model-provider-store.ts`,
-		find: "else tx.update(rows, { provider }, updated);",
-		replace: "else tx.update(rows, { provider }, { ...metadata, variable: variableOf(source) });",
+		find: "else tx.put(rows, { ...withoutRoute(row), ...selection });",
+		replace: "else tx.put(rows, { ...withoutRoute(row), ...selection, token: row.token });",
 		tests: [`${P}/test/model-provider.test.ts`],
 		fails: "sign-in again reused the old secret",
 	},
@@ -137,20 +201,52 @@ const MUTATIONS: readonly Mutation[] = [
 		fails: "sign-in retained the displaced secret",
 	},
 	{
-		rule: "concurrent sign-ins remove the token displaced by their own commit",
+		rule: "ERNDL-1422: a sign-in selects only over the key source it read",
 		file: `${P}/model-provider-store.ts`,
-		find: SELECT_SIGN_IN,
-		replace: SELECT_SIGN_IN.replace(
-			"if (!allowed(await read(provider, context)))",
-			"const before = await read(provider, context);\n\t\t\t\tif (!allowed(before))",
-		).replace("return { previous: row?.token };", "return { previous: before?.token };"),
+		find: "(row !== undefined && before !== undefined && !sameKeySource(row, before)) ||",
+		replace: "",
 		tests: [`${P}/test/model-provider-store.test.ts`],
-		fails: "concurrent sign-ins retained a displaced secret",
+		fails: "over a key source that changed",
+	},
+	{
+		rule: "ERNDL-1422: a sign-in again needs the default route",
+		file: `${P}/model-provider-store.ts`,
+		find: '(mode.kind === "replace" && !sameRoute(route, DEFAULT_ROUTE)) ||',
+		replace: "",
+		tests: [`${P}/test/store-configuration.test.ts`],
+	},
+	{
+		rule: "ERNDL-1422: a sign-in at a revision needs the configuration still at it",
+		file: `${P}/model-provider-store.ts`,
+		find: '(mode.kind === "at" && config.revision !== mode.revision);',
+		replace: "false;",
+		tests: [`${P}/test/store-configuration.test.ts`],
+	},
+	{
+		rule: "ERNDL-1422: a route change clears the stored credential",
+		file: `${P}/model-provider-store.ts`,
+		find: "tx.put(rows, clearedKey(row));\n\t\t\t\t\treturn { written, removed: row.token };",
+		replace: 'return { written, removed: "" };',
+		tests: [`${P}/test/store-configuration.test.ts`],
+	},
+	{
+		rule: "ERNDL-1422: a provider with an owner's value takes owners' changes only",
+		file: `${P}/model-provider-store.ts`,
+		find: "if (!step.owner && ownersOnly(row, config)) {",
+		replace: "if (false) {",
+		tests: [`${P}/test/store-configuration.test.ts`],
+	},
+	{
+		rule: "ERNDL-1422: a request's key source and revision are read again after its key was resolved",
+		file: `${P}/model-provider-store.ts`,
+		find: "if (sameKeySource(before.row, after.row) && before.config.revision === after.config.revision) {",
+		replace: "if (true) {",
+		tests: [`${P}/test/store-configuration.test.ts`],
 	},
 	{
 		rule: "activation removes unselected credentials (the secrets plugin's keepOnly)",
 		file: "plugins/secrets/server.ts",
-		find: "if (token !== kept) await removeValue(things, values, { token, thing }, context);",
+		find: "if (!kept.has(token)) await removeValue(things, values, { token, thing }, context);",
 		replace: "void kept;",
 		tests: [`${P}/test/model-provider-store.test.ts`],
 		fails: "activation retained an unused credential",
@@ -182,8 +278,8 @@ const MUTATIONS: readonly Mutation[] = [
 	{
 		rule: "version 3's rows that were no login go as the store opens",
 		file: `${P}/model-provider-store.ts`,
-		find: 'if (token === "") noLogins.push(provider);',
-		replace: 'if (token === "") continue;',
+		find: 'else if (keyFrom === "secret") noLogins.push(provider);',
+		replace: 'else if (keyFrom === "secret") continue;',
 		tests: [`${P}/test/model-provider-store.test.ts`],
 		fails: "a linked provider's row goes",
 	},
@@ -389,16 +485,16 @@ const MUTATIONS: readonly Mutation[] = [
 	{
 		rule: "an account defines no model outside its cut",
 		file: `${P}/model-provider-account.ts`,
-		find: "model === undefined || (has !== null && !has.has(id))",
-		replace: "model === undefined",
+		find: "cut === undefined || (cut.has !== null && !cut.has.has(model))",
+		replace: "cut === undefined",
 		tests: [`${P}/test/model-provider-account.test.ts`],
 		fails: "cut away",
 	},
 	{
 		rule: "an account whose provider won't load says so as data",
 		file: `${P}/model-provider-account.ts`,
-		find: "? now.catalog\n\t\t\t\t\t: LISTED;",
-		replace: "? LISTED\n\t\t\t\t\t: LISTED;",
+		find: 'savedNow() === null && now.kind === "failed"',
+		replace: "false",
 		tests: [`${P}/test/model-provider-account.test.ts`],
 		fails: "the failed load",
 	},
@@ -471,8 +567,8 @@ const MUTATIONS: readonly Mutation[] = [
 	{
 		rule: "an account is of its kind's provider only",
 		file: `${P}/model-provider-account.ts`,
-		find: "found.providerType !== providerType || ",
-		replace: "",
+		find: "if (found === undefined || found.providerType !== providerType) return undefined;",
+		replace: "if (found === undefined) return undefined;",
 		tests: [`${P}/test/model-provider-account.test.ts`],
 	},
 	{
@@ -491,17 +587,41 @@ const MUTATIONS: readonly Mutation[] = [
 	},
 	{
 		rule: "a provider's models are shared by its accounts",
-		file: `${P}/model-provider-account.ts`,
+		file: `${P}/provider-catalog.ts`,
 		find: "SHIPPED.set(type, loading);",
 		replace: "",
 		tests: [`${P}/test/model-provider-account.test.ts`],
 	},
 	{
 		rule: "a provider's shared models go with its entry",
-		file: `${P}/model-provider-account.ts`,
+		file: `${P}/provider-catalog.ts`,
 		find: "new WeakMap<ModelProviderType, Promise<Shipped>>()",
 		replace: "new Map<ModelProviderType, Promise<Shipped>>()",
 		tests: [`${P}/test/model-provider-account.test.ts`],
+	},
+	{
+		rule: "a saved catalog that is fresh is not fetched again",
+		file: `${P}/provider-catalog.ts`,
+		find: "return entry.checkedAt + CATALOG_REFRESH_MS;",
+		replace: "return 0;",
+		tests: [`${P}/test/provider-catalog.test.ts`],
+		fails: "fetched while the saved catalog is fresh",
+	},
+	{
+		rule: "a Refresh checks pi.dev however fresh the catalog is",
+		file: `${P}/provider-catalog.ts`,
+		find: "const outcome = await piDev.check(ctx.abortSignal ?? NEVER);",
+		replace: "const outcome = DONE;",
+		tests: [`${P}/test/provider-catalog.test.ts`],
+		fails: "the Refresh's check alone",
+	},
+	{
+		rule: "a catalog's model takes the place of the shipped model of its id",
+		file: `${P}/provider-catalog.ts`,
+		find: "for (const model of remote) byId.set(model.id, model);",
+		replace: 'for (const model of remote) byId.set(model.id + "+", model);',
+		tests: [`${P}/test/provider-catalog.test.ts`],
+		fails: "the renamed model in its place",
 	},
 	{
 		rule: "the model provider in use leads the groups",
@@ -671,6 +791,38 @@ const MUTATIONS: readonly Mutation[] = [
 		replace: "if (false) {",
 		tests: [`${P}/test/model-provider-store.test.ts`],
 		fails: "refused as needing a sign-in",
+	},
+	{
+		rule: "a request that asks for its own cache retention keeps it",
+		file: `${P}/held-provider.ts`,
+		find: "cacheRetention: options?.cacheRetention ?? ref.promptCache.value.retention",
+		replace: "cacheRetention: ref.promptCache.value.retention",
+		tests: [`${P}/test/held-provider.test.ts`],
+		fails: "the thing's retention, a compaction's none kept",
+	},
+	{
+		rule: "a prompt cache refresh repeats no auth",
+		file: `${P}/cache-warming.ts`,
+		find: "\t\t\tapiKey: _apiKey,\n",
+		replace: "",
+		tests: [`${P}/test/cache-warming.test.ts`],
+		fails: "the refresh asks for its own auth: no apiKey repeated",
+	},
+	{
+		rule: "an idle conversation is warmed only where it is top-level",
+		file: `${P}/cache-warming.ts`,
+		find: "if (!top || run.entryAt + run.delayMs",
+		replace: "if (run.entryAt + run.delayMs",
+		tests: [`${P}/test/cache-warming.test.ts`],
+		fails: "a refresh sent although it idles where it isn't top-level (a subagent's)",
+	},
+	{
+		rule: "a conversation whose context starts differently is not warmed",
+		file: `${P}/cache-warming.ts`,
+		find: "if (!startsWith(current, request.messages)) return undefined;",
+		replace: "",
+		tests: [`${P}/test/cache-warming.test.ts`],
+		fails: "a refresh sent although the context starts differently (a reset, a compaction)",
 	},
 ];
 

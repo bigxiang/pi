@@ -1,15 +1,11 @@
-// The one plugins component every caller in the base uses (the server's load and apply, the runtime's worker scripts,
-// Chord's web surface): Chord's `Plugins`, called through, and seen after each call. Chord replaces its `discovery`
-// with a new object at every discovery (every build discovers again, a first use builds); after each call returns, a
-// new one is turned into `ControlPlugins`' rows, published only when a row changed, so an apply that found the same
-// plugins publishes nothing. No polling: a discovery happens only inside a call, and every call passes here. The page's
-// first set of web scripts tells its failed builds (`PluginFailures.webStarted`). Its base files are the ones whose
-// code changed (`BaseCodeChanges`): each base record is hashed as code too, beside Chord's record and never waited
-// for (a file still being hashed counts as changed), and the files Chord names (the marks' `base`, an apply's
-// `restartNeeded`, `changedBase`) are compared by their code. The marks are one value fed by one watch of Chord's
-// `state` (started by the first follower, stopped at the close), compared again when Chord's list changes and when a
-// record is hashed; a file Chord names already is not published again when its bytes change once more, so a code
-// edit after an edit that changed no code shows at the next apply.
+// The one plugins component every caller in the base uses: Chord's `Plugins`, called through and seen after each call.
+// Chord replaces its `discovery` with a new object at every discovery; a new one becomes `ControlPlugins`' rows,
+// published only when a row changed. No polling: a discovery happens only inside a call, and every call passes here.
+//
+// Base files count as changed only when their code changed: each base record is hashed as code beside Chord's record
+// and never waited for (a file still being hashed counts as changed). The marks are one value fed by one watch of
+// Chord's `state` (started by the first follower, stopped at the close); a file Chord names already is not published
+// again when its bytes change once more, so a code edit after an edit that changed no code shows at the next apply.
 
 import type { Context } from "@earendil-works/chord/context";
 import type {
@@ -132,7 +128,7 @@ export class ObservedPlugins implements Plugins {
 	async scripts(kind: string, context: Context): Promise<readonly PluginScript[]> {
 		const scripts = await this.#seenAfter(this.#inner.scripts(kind, context));
 		// The page's first set: later web sets are a rollout's web step, whose report the apply's record has.
-		if (kind === WEB_KIND) this.#failures.webStarted(failedBuilds(scripts));
+		if (kind === WEB_KIND) this.#failures.webStarted(servedPlugins(scripts), failedBuilds(scripts));
 		return scripts;
 	}
 
@@ -249,6 +245,11 @@ function samePlugin(a: PluginRow, b: PluginRow): boolean {
 /** Whether two problem rows are the same, field by field. */
 function sameProblem(a: ProblemRow, b: ProblemRow): boolean {
 	return a.path === b.path && a.root === b.root && a.error === b.error;
+}
+
+/** The plugins of `scripts` whose build succeeded: those the pages are served. */
+function servedPlugins(scripts: readonly PluginScript[]): string[] {
+	return scripts.flatMap(({ plugin, built }) => (built.kind === "script" ? [plugin.name] : []));
 }
 
 /** The plugins of `scripts` whose build failed, with its errors as the web step reports them. */

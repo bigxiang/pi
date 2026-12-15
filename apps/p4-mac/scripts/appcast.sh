@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/bash
 # Makes the update channel's next appcast and deltas for a notarized Pi.dmg (ERNDL-1384), as CI's publish job runs it
 # before scripts/publish.sh uploads them, with Sparkle's tools (scripts/sparkle-tools.sh) and the channel's EdDSA key:
 #
@@ -42,6 +42,7 @@
 #
 #   SPARKLE_PRIVATE_KEY=<base64> ./scripts/appcast.sh <Sparkle's bin> <Pi.dmg> <feed URL> <channel version> <folder>
 set -euo pipefail
+unset CDPATH
 usage="usage: SPARKLE_PRIVATE_KEY=<base64> appcast.sh <Sparkle's bin> <Pi.dmg> <feed URL> <channel version> <folder>"
 [ $# = 5 ] || {
 	echo "$usage" >&2

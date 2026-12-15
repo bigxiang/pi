@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/bash
 # CI's contents report of a packaged Pi.app (ERNDL-1089): scripts/contents.ts's report into <out>, then its diff against
 # the newest earlier signed build's report of the same name (scripts/previous-contents.sh), both added to the job's
 # summary when GitHub gives one. <name> is the artifact the job uploads <out> as: `Pi-contents-build` for the unsigned
@@ -15,6 +15,7 @@
 # Needs Node 26 (CI's setup-node; the type-stripping it runs contents.ts with), the checkout of the app's commit (its
 # package-lock.json and the lists of pinned code), codesign and gh.
 set -uo pipefail
+unset CDPATH
 [ $# -ge 3 ] && [ $# -le 5 ] || {
 	echo "usage: contents.sh <Pi.app> <out> <name> [<Pi.dmg>] [<Pi.zip>]" >&2
 	exit 2

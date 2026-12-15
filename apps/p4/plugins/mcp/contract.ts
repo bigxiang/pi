@@ -1,15 +1,11 @@
-// The MCP server's contract (`@earendil-works/p4/v1/mcp`): the kind `pi.mcp.server`, a Model Context Protocol server
-// Pi's server connects to, over HTTP (its address) or as a program it starts on This device and talks to over the
-// program's input and output (stdio). People make one at Editor (a stdio one only while they may use This device: it
-// runs code there, `mcp-server.ts`); Edit (people's) gives how it connects (`transport`), a new one (`setTransport`),
-// `reconnect`, and an HTTP server's sign-in (OAuth, `sign-in-flow.ts`): whether one is kept (`signedIn`), starting the
-// caller's (`startSignIn`), keeping their finished one (`signIn`) and dropping it (`signOut`). Read (everyone's,
-// Viewer) gives the connection's status, its problem when it fails, and the tools the server lists (their names and
-// descriptions); Use (the agents', Viewer) gives the tools' input schemas and `call`, a tool called on the server. A
-// make hands over the transport, never a secret. No view: opened anywhere, its Settings face shows its Settings part.
+// The MCP server's contract (`@earendil-works/p4/v1/mcp`): the kind `pi.mcp.server`, an MCP server Pi's server reaches.
+// A stdio one is made only while the maker may use This device: it runs code there. Its alias names its tools (its name
+// unless set). A make hands over the transport, never a secret. No view: opened anywhere, its Settings face shows its
+// Settings part.
 
 import {
 	arr,
+	type Brand,
 	bool,
 	editor,
 	FolderPath,
@@ -158,8 +154,23 @@ const McpServerV3 = McpServerV2.evolve((e) =>
 		.changeTick("use", { gives: ["read", "inputSchemas", "outputSchemas", "instructions", "call"] }),
 );
 
+/** Version 4 of the MCP server: its sign-in `source`. */
+const McpServerV4 = McpServerV3.evolve(
+	(e) =>
+		e
+			.addState("source", union([nul(), obj({ label: MessageSchema })]))
+			.changeTick("read", { gives: ["status", "tools", "source"] }),
+	{ input: McpServerInput },
+);
+
 /**
- * An MCP server (see the file's head): version 4. Its state: how it is reached (`transport`, Edit's), the connection's
+ * An MCP server's alias: what its tools' names start with (`mcp__<alias>__…`) and its key (`serverKey`: the alias and
+ * the address) is made of; `""`: the thing's name, followed as it changes.
+ */
+export const McpAlias = str({ max: 100, pattern: "^[^\\x00-\\x1f\\x7f]*$" });
+
+/**
+ * An MCP server (see the file's head): version 5. Its state: how it is reached (`transport`, Edit's), the connection's
  * `status` and the tools the server listed last (`tools`, kept while it reconnects, emptied by a new transport;
  * Read's), the sign-in source it reaches its address with (`source`: what it is signed in through, `null`: none;
  * Read's), their input and output JSON Schemas by tool name and what the server says of itself and its tools
@@ -168,13 +179,27 @@ const McpServerV3 = McpServerV2.evolve((e) =>
  * the caller's, its attempt their page follows; `signIn` keeps their finished one, started for this server at its
  * address now; `signOut` drops it) under Edit, `call` under Use; a server with a source refuses a new transport and a
  * sign-in. Version 4 added `source` (state and input); older holders are refused (a page from before reloads).
+ * Version 5 added the `alias` (Read's: `""` follows the thing's name) and `setAlias` (Edit's): it names the tools only,
+ * the sign-in stays the thing's.
  */
-export const McpServerKind = McpServerV3.evolve(
-	(e) =>
-		e
-			.addState("source", union([nul(), obj({ label: MessageSchema })]))
-			.changeTick("read", { gives: ["status", "tools", "source"] }),
-	{ input: McpServerInput },
+export const McpServerKind = McpServerV4.evolve((e) =>
+	e
+		.addState("alias", McpAlias)
+		.addMethod("setAlias", obj({ alias: McpAlias }), nul())
+		.changeTick("read", { gives: ["status", "tools", "source", "alias"] })
+		.changeTick("edit", {
+			gives: [
+				"read",
+				"transport",
+				"signedIn",
+				"setTransport",
+				"setAlias",
+				"reconnect",
+				"startSignIn",
+				"signIn",
+				"signOut",
+			],
+		}),
 );
 
 /** An MCP server's id. */
@@ -182,3 +207,13 @@ export type McpServerId = IdOf<typeof McpServerKind>;
 
 /** An MCP server's id as a schema. */
 export const McpServerId = str<McpServerId>();
+
+/**
+ * An MCP server's key: what tells one server from another wherever it is configured (an MCP server thing, an
+ * `mcp.json` entry), pi's `<namespace>|<url>`, with the machine for a loopback address (minted by the plugin's
+ * `serverKey` alone).
+ */
+export type McpServerKey = Brand<string, "pi.mcp.server-key">;
+
+/** An MCP server's key as a schema. */
+export const McpServerKey = str<McpServerKey>({ min: 1, max: 4096 });

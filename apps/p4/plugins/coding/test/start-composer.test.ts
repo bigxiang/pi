@@ -60,11 +60,14 @@ const FIELD = "[data-coding-start-composer] [data-message]";
 const SEND = "[data-coding-start-composer] [data-composer-send]";
 
 /**
- * Waits until the start screen is drawn for good around its field: the machine and folder pill comes once the place's
- * Defaults load and, on a phone, wraps onto a line of its own above the field, moving it after a click was aimed.
+ * Waits until the start screen is drawn for good around its field: the machine and folder pill (or, while a failed
+ * first message's session is kept, its location read only) comes once the place's Defaults load and, on a phone, wraps
+ * onto a line of its own above the field, moving it after a click was aimed.
  */
 async function stillScreen(browser: Browser): Promise<void> {
-	await browser.wait(`document.querySelector("[data-coding-start-composer] [data-sessions-location]") !== null`);
+	await browser.wait(
+		`document.querySelector("[data-coding-start-composer] [data-sessions-location], [data-coding-start-composer] [data-sessions-location-words]") !== null`,
+	);
 	await browser.settled(FIELD);
 }
 
@@ -276,12 +279,16 @@ describe("the start screen's session", { skip: BROWSER_SKIP }, () => {
 	}
 
 	it("the first-login sign-in's submit sends only its answer, never a session (desktop)", async () => {
-		// No model provider anywhere yet: the start screen asks for a first login.
+		// No model provider anywhere yet: a send asks for a first login.
 		const w = await codingWorld(DESKTOP);
 		try {
 			const { browser } = w.page;
 			await recordFrames(w.page);
 			await w.page.open(w.at([w.pi]));
+			await browser.wait(`document.querySelector(${JSON.stringify(FIELD)}) !== null`);
+			await stillScreen(browser);
+			await browser.type(FIELD, "Tidy the build");
+			await browser.click(SEND);
 			await browser.wait(`document.querySelector("[data-coding-start-composer] [data-sessions-sign-in]") !== null`);
 			const before = await sessions(w, w.pi);
 			await browser.click("[data-coding-start-composer] [data-sessions-sign-in]");

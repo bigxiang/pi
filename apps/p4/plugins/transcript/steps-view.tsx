@@ -1,22 +1,10 @@
-// The steps view (`StepsPane`, a side entry of the session area; Max's Ticker spec, "Opening the steps"): one run of
-// the agent's work, its thoughts and calls in order on a timeline (the Timeline stand-in). A call's title is its card's
-// words (in the present tense while it runs), at its end, never cut, how it failed (its card's word: "exit 1", else
-// Failed or Interrupted) and how long it ran; its description what its card says about it, else the first line of a
-// failure's output or of its card's input; a thought's title "Thought" ("Thinking…" while it is written), its
-// description its first line. Pressed, a step opens: a thought in full; a call its input (its card's, else its
-// arguments as JSON) and its output (its card's `Detail` in its place, else its card's output, nothing when that is
-// none, else what it gave back without Durable's diagnostics, a failure without output by its error's words; an image
-// result as its images), each as code (`CallParts`, `call-parts.tsx`), and under them Durable's warnings and a read cut
-// short, each a quiet line. It holds the conversation's feed (`useConversationHold`: the transcript's reference, its
-// model the transcript's; while it loads, without Read or when it failed, it says so) and finds the run in the
-// committed rows, built as at detail 2 (at 1 as at 1: a turn's one run), by one of its steps (`stepId`), with the
-// streaming answer's steps while it is the run going on; a note's step (detail 1) opens to its text. A run the loaded
-// entries don't hold (an address opened again after a reload) is further back: Load earlier loads the page before
-// (loading, a failure with Retry, as the transcript's edge); once the conversation's start is loaded, it isn't there. It opens at the
-// step the pressed line showed, opened, else at its end, and stays at its end as steps come; while it shows a run, the
-// run's line keeps its pressed look (`useShowRun`). Its pictures open its own picture viewer.
+// The steps view (`StepsPane`, Max's Ticker spec, "Opening the steps"): one run's thoughts and calls on a timeline.
+// It holds the transcript's feed and model and finds the run in the committed rows by one of its steps. A run the
+// loaded entries don't hold (an address opened again after a reload) is further back: Load earlier loads the page
+// before. Its calls' files are read as the transcript reads its answers' paths (a path reader of its own), so a step's
+// file and a picture's open the file as a chip does.
 
-import { Button, ImageViewer, type ImageViewerItem, Text } from "@earendil-works/elanor-react";
+import { Button, ImageViewer, Text } from "@earendil-works/elanor-react";
 import type { SessionId } from "@earendil-works/p4/v1";
 import type { AgentConversation } from "@earendil-works/p4/v1/sessions";
 import {
@@ -39,6 +27,7 @@ import {
 	useState,
 	useSyncExternalStore,
 } from "react";
+import { KnownMentionsContext } from "./answer-chips.tsx";
 import { CallParts, DescriptionWords, OUTPUT_PART, StepEnd } from "./call-parts.tsx";
 import { stepInput, stepOutput, timelineStatus } from "./call-step.ts";
 import { CallIcon, CallWords, NoteIcon, NoteWords, ThoughtIcon, ThoughtWords, useFailureWord } from "./call-words.tsx";
@@ -51,9 +40,13 @@ import { useConversationHold } from "./conversation-hold.ts";
 import type { ConversationModel, ConversationModels, Earlier } from "./conversation-model.ts";
 import { DetailLevel } from "./detail.ts";
 import { WaitingLines } from "./in-place.ts";
+import { KnownMentions } from "./known-mentions.ts";
+import { ChipsProvider } from "./mention-chip.tsx";
 import { messages } from "./messages.ts";
+import { PathMentions, PathMentionsContext } from "./path-mentions.ts";
+import { ConversationPathReader } from "./path-reader.tsx";
 import { PictureUrls } from "./picture-urls.ts";
-import { PictureViewer } from "./picture-viewer.tsx";
+import { type PictureItem, PictureViewer } from "./picture-viewer.tsx";
 import { Reveals } from "./reveals.ts";
 import { type CallRef, goingIndex, type Step, stepId } from "./rows.ts";
 import { ShownTracker } from "./shown.ts";
@@ -145,12 +138,21 @@ function Run(props: {
 	// The steps show whole: nothing is written in here, and no line waits for an answer.
 	const [reveals] = useState(() => new Reveals(new Set()));
 	const [waiting] = useState(() => new WaitingLines());
-	const [pictures] = useState(() => ImageViewer.createHandle<ImageViewerItem>());
+	const [pictures] = useState(() => ImageViewer.createHandle<PictureItem>());
 	const pictureUrls = useMemo(() => new PictureUrls(model.feed), [model.feed]);
 	useEffect(() => () => pictureUrls.close(), [pictureUrls]);
+	// Where its chips open from; no labels: the steps draw no answer that could name a mention by one.
+	const mentions = useMemo(
+		() => new KnownMentions({ workspace: session, session, conversation: spot.conversation }),
+		[session, spot.conversation],
+	);
+	// One per run (`HeldRun` is keyed by it); a reader of another place asks every path again (`setReader`).
+	const [paths] = useState(() => new PathMentions());
 	const shared = useMemo<TranscriptShared>(
 		() => ({
 			model,
+			deferEarlier: false,
+			loadGapsManually: false,
 			feed,
 			session,
 			conversation: spot.conversation,
@@ -174,8 +176,15 @@ function Run(props: {
 	if (state === "failed") return <Failed error={t("conversationFailed")} onRetry={() => model.retry(overlap)} />;
 	return (
 		<TranscriptContext value={shared}>
-			<PictureViewer handle={pictures} urls={pictureUrls} />
-			<Steps spot={spot} />
+			<KnownMentionsContext value={mentions}>
+				<PathMentionsContext value={paths}>
+					<ChipsProvider>
+						<ConversationPathReader paths={paths} where={mentions.where} />
+						<PictureViewer handle={pictures} urls={pictureUrls} />
+						<Steps spot={spot} />
+					</ChipsProvider>
+				</PathMentionsContext>
+			</KnownMentionsContext>
 		</TranscriptContext>
 	);
 }
@@ -401,6 +410,7 @@ function CallItem(props: {
 				<CallParts
 					place="run"
 					tool={tool}
+					file={card?.file?.(tool)}
 					input={input}
 					output={output}
 					part={Detail === undefined ? OUTPUT_PART : { kind: "own", node: <Detail call={tool} /> }}

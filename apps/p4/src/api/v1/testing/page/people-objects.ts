@@ -20,6 +20,8 @@ import {
 	type FacetHost,
 	Group,
 	GroupId,
+	type KindName,
+	method,
 	obj,
 	oneOf,
 	type P4Principal,
@@ -33,17 +35,25 @@ import { DENIED } from "../../../../things/admission.ts";
 import { GroupInfo } from "../../../../things/group.ts";
 import { PAGE } from "../../../../things/list-objects.ts";
 import {
+	AgentPickRowOrder,
 	AgentsPicker,
 	AllGroups,
 	AllInviteLinks,
 	ArchivedRowOrder,
+	InviteLink,
 	InviteLinks,
+	LinkPersonOrder,
 	LinkRowOrder,
+	PartyInherited,
+	PersonRoleRowOrder,
+	PersonRoles,
 	PickerList,
 	PickerRowOrder,
 	PiGroupRowOrder,
 	PiLinkRowOrder,
 	PiPersonRowOrder,
+	PrivateLeavingOrder,
+	PrivatePreview,
 	RolePlaceRowOrder,
 	RolePlaces,
 	ShareList,
@@ -51,10 +61,11 @@ import {
 } from "../../../../things/lists.ts";
 import { PersonInfo } from "../../../../things/person.ts";
 import type { StandInCalls } from "./calls.ts";
-import type { StandInModel } from "./model.ts";
-import { admitAt, admitOwner } from "./objects.ts";
+import type { GroupInfoRow, StandInModel } from "./model.ts";
+import { admitAt, admitAtId, admitOwner } from "./objects.ts";
 import { GroupMemberOrder, PersonGroupOrder } from "./people-orders.ts";
 import { standInsPlugin } from "./plugin.ts";
+import { StandInRows } from "./sources.ts";
 
 /** A place's or a thing's parties, the source of `ShareList.list`. */
 const ShareRows = standInsPlugin.local("share-rows", {
@@ -70,6 +81,27 @@ const LinkRows = standInsPlugin.local("link-rows", {
 	members: { rows: LinkRowOrder },
 });
 
+/** The people one open link of a place brought, the source of `InviteLink.people`. */
+const LinkPeopleRows = standInsPlugin.local("link-people-rows", {
+	version: 1,
+	params: { workspace: WorkspaceId, invite: str() },
+	members: { rows: LinkPersonOrder },
+});
+
+/** The parties Private would stop at a place, the source of `PrivatePreview.leaving`. */
+const PrivateLeavingRows = standInsPlugin.local("private-leaving-rows", {
+	version: 1,
+	params: { workspace: WorkspaceId },
+	members: { rows: PrivateLeavingOrder },
+});
+
+/** One person's role rows, the source of `PersonRoles.roles`. */
+const PersonRoleRows = standInsPlugin.local("person-role-rows", {
+	version: 1,
+	params: { person: PersonId },
+	members: { rows: PersonRoleRowOrder },
+});
+
 /** A place's archived places below, the source of `ArchivedList.list`. */
 const ArchivedRows = standInsPlugin.local("archived-rows", {
 	version: 1,
@@ -79,16 +111,27 @@ const ArchivedRows = standInsPlugin.local("archived-rows", {
 
 /** The places the person has a role in, the source of `RolePlaces.list`. */
 const RolePlaceRows = standInsPlugin.local("role-place-rows", {
-	version: 1,
-	params: { under: WorkspaceId, kinds: str(), makes: str() },
+	version: 2,
+	params: { under: WorkspaceId, kind: str(), containers: bool(), makes: str() },
 	members: { rows: RolePlaceRowOrder },
 });
 
 /** What the picker offers for a purpose, the source of `PickerList.list`. */
 const PickerRows = standInsPlugin.local("picker-rows", {
-	version: 1,
+	// 2: `PickerList` 2's rows.
+	version: 2,
 	params: { purpose: oneOf("people", "inviteGroup") },
 	members: { rows: PickerRowOrder },
+});
+
+/**
+ * The seeded agents the agents picker offers one screen in one workspace, for the query `search` set last
+ * (`AgentsPicker`).
+ */
+const AgentRows = standInsPlugin.local("agent-rows", {
+	version: 1,
+	params: { workspace: WorkspaceId, screen: str() },
+	members: { rows: AgentPickRowOrder, search: method(obj({ query: str() })) },
 });
 
 /** The owners' lists' rows: the Pi's people, groups and invite links. */
@@ -127,13 +170,17 @@ const GroupSeeds = standInsPlugin.local("group-seeds", {
 });
 
 /** Serves the things layer's people lists from `model` on `host`, their methods through `calls`. */
-export function servePeople(host: FacetHost<P4Principal>, model: StandInModel, calls: StandInCalls): void {
-	serveSources(host, model);
+export function servePeople(
+	host: FacetHost<P4Principal>,
+	model: StandInModel,
+	calls: StandInCalls,
+	containers: ReadonlySet<KindName>,
+): void {
+	serveSources(host, model, containers);
 	// Share's list and the pickers look the place up by the id as given; the archive and `RolePlaces` by standing.
-	const present = admitAt(model, ({ standing }) => standing === "present", true);
-	const sharer = admitAt(model, ({ standing, ticks }) => standing === "present" && ticks.includes("share"), true);
+	const present = admitAtId(({ standing }) => standing === "present");
+	const sharer = admitAtId(({ standing, ticks }) => standing === "present" && ticks.includes("share"));
 	const reached = admitAt(model, ({ standing }) => standing !== "none");
-	const owner = admitOwner;
 	host.serve(
 		ShareList,
 		({ workspace, thing }, _principal, _admitted, self) => ({
@@ -145,6 +192,27 @@ export function servePeople(host: FacetHost<P4Principal>, model: StandInModel, c
 		InviteLinks,
 		({ workspace }, _principal, _admitted, self) => ({
 			list: self.list("list", self.get(LinkRows, { workspace }).rows).value,
+		}),
+		{ admit: sharer },
+	);
+	host.serve(
+		PrivatePreview,
+		({ workspace }, _principal, _admitted, self) => ({
+			leaving: self.list("leaving", self.get(PrivateLeavingRows, { workspace }).rows).value,
+		}),
+		{ admit: sharer },
+	);
+	host.serve(
+		PartyInherited,
+		({ workspace, thing, party }, _principal, _admitted, self) => ({
+			inherited: model.inherited(workspace, thing, party).watch(self),
+		}),
+		{ admit: sharer },
+	);
+	host.serve(
+		InviteLink,
+		({ workspace, invite }, _principal, _admitted, self) => ({
+			people: self.list("people", self.get(LinkPeopleRows, { workspace, invite }).rows).value,
 		}),
 		{ admit: sharer },
 	);
@@ -164,8 +232,8 @@ export function servePeople(host: FacetHost<P4Principal>, model: StandInModel, c
 	);
 	host.serve(
 		RolePlaces,
-		({ under, kinds, makes }, _principal, _admitted, self) => ({
-			list: self.list("list", self.get(RolePlaceRows, { under, kinds, makes }).rows).value,
+		({ under, kind, containers, makes }, _principal, _admitted, self) => ({
+			list: self.list("list", self.get(RolePlaceRows, { under, kind, containers, makes }).rows).value,
 		}),
 		{ admit: ({ under }, principal, self) => reached({ workspace: under }, principal, self) },
 	);
@@ -176,11 +244,33 @@ export function servePeople(host: FacetHost<P4Principal>, model: StandInModel, c
 		}),
 		{ admit: sharer },
 	);
+	host.serve(AgentRows, (_params, self) => {
+		const typed = self.writable("");
+		return {
+			// The seed is fixed: each query's rows are made for its attachment, kept by nothing after it.
+			rows: self.ordered(typed, async (query, observer, context) =>
+				new StandInRows(AgentPickRowOrder, model.agents(query)).attach(observer, context),
+			),
+			search: async ({ query }) => {
+				typed.set(query);
+				return null;
+			},
+		};
+	});
 	host.serve(
 		AgentsPicker,
-		(params) => ({
-			agents: (args, ctx) => calls.answer({ contract: AgentsPicker.name, params, method: "agents", args }, ctx),
-		}),
+		(params, _principal, _admitted, self) => {
+			const source = self.get(AgentRows, { workspace: params.workspace, screen: params.screen });
+			const list = self.list("list", source.rows, { first: PAGE });
+			return {
+				list: list.value,
+				more: (ctx) => list.more(ctx),
+				search: async (args, ctx) => {
+					calls.record({ contract: AgentsPicker.name, params, method: "search", args });
+					return source.search(args, ctx);
+				},
+			};
+		},
 		{ admit: sharer },
 	);
 	host.serve(
@@ -191,17 +281,24 @@ export function servePeople(host: FacetHost<P4Principal>, model: StandInModel, c
 				calls.answer({ contract: AllPeople.name, params, method: "removePerson", args }, ctx),
 			setOwner: (args, ctx) => calls.answer({ contract: AllPeople.name, params, method: "setOwner", args }, ctx),
 		}),
-		{ admit: owner },
+		{ admit: admitOwner },
+	);
+	host.serve(
+		PersonRoles,
+		({ person }, _principal, _admitted, self) => ({
+			roles: self.list("roles", self.get(PersonRoleRows, { person }).rows).value,
+		}),
+		{ admit: admitOwner },
 	);
 	host.serve(
 		AllGroups,
 		(_params, _principal, _admitted, self) => ({ list: self.list("list", self.get(PiRows, {}).groups).value }),
-		{ admit: owner },
+		{ admit: admitOwner },
 	);
 	host.serve(
 		AllInviteLinks,
 		(_params, _principal, _admitted, self) => ({ list: self.list("list", self.get(PiRows, {}).links).value }),
-		{ admit: owner },
+		{ admit: admitOwner },
 	);
 	host.serve(
 		Person,
@@ -239,25 +336,35 @@ export function servePeople(host: FacetHost<P4Principal>, model: StandInModel, c
 		{
 			admit: ({ group }, _principal, self) => {
 				const seed = self.get(GroupSeeds, { group });
-				return self.derive([seed.grant, seed.info], ([{ seeded, ticks }, info]) =>
+				// The info of its first allow, kept as the real admission keeps it: a rename follows in `info` and
+				// re-admits nobody (only the group's presence and the ticks change the admission).
+				let first: GroupInfoRow | undefined;
+				return self.derive([seed.grant, seed.info], ([{ seeded, ticks }, info]) => {
+					if (!seeded) return DENIED;
+					first ??= info;
 					// The seed's ticks are Group's (`StandInGroup.ticks`).
-					seeded ? allow({ granted: ticks as "change"[], info }) : DENIED,
-				);
+					return allow({ granted: ticks as "change"[], info: first });
+				});
 			},
 		},
 	);
 }
 
 /** The lists' sources: each one of the model's answers, ordered. */
-function serveSources(host: FacetHost<P4Principal>, model: StandInModel): void {
+function serveSources(host: FacetHost<P4Principal>, model: StandInModel, containers: ReadonlySet<KindName>): void {
 	host.serve(ShareRows, ({ workspace, thing }, self) => ({
 		// A thing's parties when one is asked (`""`: none), else the place's.
 		rows: model.sharing(workspace, thing).ordered(self),
 	}));
 	host.serve(LinkRows, ({ workspace }, self) => ({ rows: model.invites(workspace).ordered(self) }));
+	host.serve(PersonRoleRows, ({ person }, self) => ({ rows: model.personRoles(person).ordered(self) }));
+	host.serve(PrivateLeavingRows, ({ workspace }, self) => ({ rows: model.leaving(workspace).ordered(self) }));
+	host.serve(LinkPeopleRows, ({ workspace, invite }, self) => ({
+		rows: model.linkPeople(workspace, invite).ordered(self),
+	}));
 	host.serve(ArchivedRows, ({ workspace }, self) => ({ rows: model.archived(workspace).ordered(self) }));
-	host.serve(RolePlaceRows, ({ under, kinds, makes }, self) => ({
-		rows: model.rolePlaces(under, kinds, makes).ordered(self),
+	host.serve(RolePlaceRows, ({ under, kind, containers: holding, makes }, self) => ({
+		rows: model.rolePlaces(under, kind, holding ? containers : undefined, makes).ordered(self),
 	}));
 	host.serve(PickerRows, ({ purpose }, self) => ({
 		rows: model.picker(purpose).ordered(self),

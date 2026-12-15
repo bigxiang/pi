@@ -1,12 +1,5 @@
-// p4's API v1 for web facets (`@earendil-works/p4/v1/web`): the author's index, what a plugin's pages use, and the
-// packages it pins, one instance per page. Chord's React bindings, the connection state, the components plugins offer
-// each other as typed tokens (`plugin(...).component`, `Components`, `useComponent`), named contexts (`namedContext`:
-// one context per name whichever copy of a contract asks), the page's address (`route.ts`: `Target`, `homePath`,
-// `navigate`, `redirect`, `ViewRoute`, `RouteShape`, `OnPiece`; links to a target are the things layer's `useLinks`),
-// the link base (`web/links.ts`), sheets, popups and the viewport, the icons p4 offers, and the things layer's page
-// side (target §18-§21: `thingPage`, `appView`, the view host, the row components and hooks a plugin's pages use).
-// What only the base's component implementations and the page host use is `/v1/web/kit` (`web-kit.ts`). Built-in
-// plugins' web contracts are `@earendil-works/p4/v1/web/<plugin>`. Browser only.
+// p4's API v1 for web facets (`@earendil-works/p4/v1/web`, target §18-§21): what a plugin's pages use, one instance
+// per page. What only the base's component implementations and the page host use is `/v1/web/kit`. Browser only.
 
 /// <reference path="./web/css.d.ts" />
 
@@ -38,6 +31,7 @@ export {
 	ArrowUpwardIcon,
 	AutoAwesomeIcon,
 	BuildIcon,
+	CalendarMonthIcon,
 	ChatBubbleIcon,
 	CheckIcon,
 	ChevronLeftIcon,
@@ -68,6 +62,7 @@ export {
 	HowToVoteIcon,
 	InfoIcon,
 	KeyboardArrowDownIcon,
+	KeyboardIcon,
 	KeyIcon,
 	LanIcon,
 	LayersIcon,
@@ -103,7 +98,7 @@ export type { ConversationView, EntryRecord, LiveState } from "@earendil-works/p
 // Durable's client-side transcript (run time: a page facet can't import Durable): what a page holds of a conversation,
 // every view merged into it and earlier pages and gaps loaded through it (the transcript plugin's rows read its items).
 export { ConversationTranscript, type EntryLoader, type TranscriptItem } from "@earendil-works/pi-durable";
-// React DOM's portal, for a component that renders into an element elsewhere on the page (the top bar's slot): the
+// React DOM's portal, for a component that renders into an element elsewhere on the page (a title bar item's container): the
 // page's one React DOM, which a web facet also imports as the host package `react-dom`.
 export { createPortal } from "react-dom";
 // The things layer on the page: what a plugin drawing its own pages uses (its registrations, the components and rows it
@@ -116,6 +111,7 @@ export {
 	Apps,
 	appView,
 	ChoiceRow,
+	ConfirmPopover,
 	ConfirmSheet,
 	type Destination,
 	ErrorLine,
@@ -167,7 +163,6 @@ export {
 	TextRow,
 	ThingPart,
 	type ThingSettingsProps,
-	ThingTitle,
 	type ThingViewProps,
 	TitleRow,
 	thingPage,
@@ -195,7 +190,6 @@ export {
 	type ViewHost,
 	ViewHostProvider,
 	type WholeHold,
-	WorkspaceTitle,
 	type WorkspaceViewProps,
 	workspacePage,
 	workspaceView,
@@ -218,10 +212,14 @@ export { type Action, type Result, useAction } from "./web/action.ts";
 export { type CodeColors, type ShownLines, useCodeColors, useWarmCodeColors } from "./web/code-colors.ts";
 export { codeLanguage } from "./web/code-language.ts";
 export { CodeLines, CodeText } from "./web/code-lines.ts";
+export { useCommandKeys, useCommandTakes, useKeyMatch } from "./web/command-hooks.ts";
+export { CommandScope, useCommand, usePageCommands } from "./web/command-scope.ts";
+export { type Command, type CommandResult, command, type KeyBinding } from "./web/commands.ts";
 export { Components, componentOf, useComponent } from "./web/component-tokens.ts";
 export { type Hold, useHeld, useHeldEach } from "./web/held.ts";
 export { LinkBase, useLinkHref } from "./web/links.ts";
 export { namedContext } from "./web/named.ts";
+export { ContextMenu, Menu, Popover, type PopupRootProps } from "./web/overlay-wrappers.ts";
 export {
 	type PageSlot,
 	type PageSlotOptions,
@@ -232,7 +230,7 @@ export {
 	slotOf,
 	usePageSlot,
 } from "./web/page-slot.ts";
-// The Pi mark, the pixel π: the chrome's way Home and the coding app's start.
+// The Pi mark, the pixel π: Home in the corner button's menu and the apps sheet, and the coding app's start.
 export { PiMark } from "./web/pi-mark.ts";
 export { type Popup, usePopup } from "./web/popup.ts";
 export {
@@ -241,6 +239,7 @@ export {
 	type OnPiece,
 	type RouteShape,
 	redirect,
+	replaceAddress,
 	type Target,
 	useScreenId,
 	type ViewRoute,

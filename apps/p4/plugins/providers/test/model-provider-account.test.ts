@@ -8,16 +8,11 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
 import {
-	allow,
-	constant,
 	BACKGROUND_CONTEXT as context,
 	defineFacet,
-	listOf,
-	obj,
 	type P4Principal,
 	type PluginFacet,
 	type Provider,
-	Server,
 	until,
 } from "@earendil-works/p4/v1";
 import type { FlowName } from "@earendil-works/p4/v1/auth";
@@ -25,12 +20,18 @@ import { ids, within } from "@earendil-works/p4/v1/testing";
 import { fauxProvider } from "@earendil-works/p4/v1/worker";
 import { collected } from "../../../test/until.ts";
 import { ModelProviderTypes } from "../contract.server.ts";
-import { ModelInfo, ModelProviderV2, ProviderId, ProviderTypeId } from "../contract.ts";
+import { ModelProviderV2, type ProviderId, type ProviderTypeId } from "../contract.ts";
 import { modelDefinition, modelInfo } from "../model-definitions.ts";
 import { ModelProviderAccount, ModelProviderStore } from "../own.server.ts";
-import { providersPlugin } from "../plugin.ts";
 import { own } from "./own-ids.ts";
-import { holdProviderSignIn, type ProvidersServer, providersServer } from "./server-world.ts";
+import {
+	AccountModels,
+	accountModels,
+	accountModelsOf,
+	holdProviderSignIn,
+	type ProvidersServer,
+	providersServer,
+} from "./server-world.ts";
 
 let s: ProvidersServer | undefined;
 
@@ -59,45 +60,6 @@ async function createAccount(s: ProvidersServer, provider: ProviderId, providerT
 	await store.create(signIn, context);
 }
 
-/** An account's models as a list (an ordered member is read only by a list), for the cases to read. */
-const AccountModels = providersPlugin.remote("test-account-models", {
-	version: 1,
-	params: { provider: ProviderId, providerType: ProviderTypeId },
-	hostAddress: () => Server(),
-	admission: obj({}),
-	state: { models: listOf(ModelInfo) },
-});
-
-/** Serves `AccountModels`. */
-const accountModels: PluginFacet<P4Principal> = {
-	name: "test.account-models",
-	facet: defineFacet((host) =>
-		host.serve(
-			AccountModels,
-			({ provider, providerType }, _principal, _admitted, self) => ({
-				models: self.list("models", self.get(ModelProviderAccount, { provider, providerType }).rows).value,
-			}),
-			{ admit: () => constant(allow({})) },
-		),
-	),
-};
-
-/** The account's models (of `provider` at `providerType`) once `ready` holds for them, read as a list. */
-async function modelsOf(
-	s: ProvidersServer,
-	provider: ProviderId,
-	providerType: string,
-	ready: (rows: readonly ModelInfo[]) => boolean = () => true,
-): Promise<readonly ModelInfo[]> {
-	return s.host.root(async (ctx) => {
-		const ref = await ctx.get(AccountModels, { provider, providerType: own.providerType(providerType) });
-		const watch = await ref.models.watch(ctx);
-		const { rows } = await until(ref.models, ({ rows }) => ready(rows), within("the account's models", ctx));
-		await watch.stop();
-		return rows;
-	}, context);
-}
-
 /** Lets the event loop turn a few times (what was ready to run has run). */
 async function turns(): Promise<void> {
 	for (let i = 0; i < 5; i++) await new Promise((resolve) => setImmediate(resolve));
@@ -108,30 +70,24 @@ describe("the account", () => {
 		let loads = 0;
 		let gate: Promise<void> = Promise.resolve();
 		const open = Promise.withResolvers<void>();
-		s = await providersServer(
-			[],
-			[
-				accountModels,
+		const gated = defineFacet((_host, self) =>
+			self.contribute(ModelProviderTypes, [
 				{
-					name: "test-gated",
-					facet: defineFacet((_host, self) =>
-						self.contribute(ModelProviderTypes, [
-							{
-								providerType: own.providerType("test-gated"),
-								name: "Gated",
-								load: async () => {
-									loads++;
-									await gate;
-									return provider;
-								},
-							},
-						]),
-					),
+					providerType: own.providerType("test-gated"),
+					name: "Gated",
+					load: async () => {
+						loads++;
+						await gate;
+						return provider;
+					},
 				},
-			],
+			]),
 		);
+		s = await providersServer([], [accountModels, { name: "test-gated", facet: gated }]);
 		const thing = await s.thing();
 		await createAccount(s, thing, own.providerType("test-gated"), GATED_FLOW);
+		// The sign-in loaded the provider (its cut): a restarted server loads it again, at the account's activation.
+		s = await s.restart();
 		const before = loads;
 		gate = open.promise;
 		let live = false;
@@ -147,7 +103,7 @@ describe("the account", () => {
 		open.resolve();
 		const account = await read;
 		const small = provider.getModels().filter(({ id }) => id === "small");
-		assert.deepEqual(await modelsOf(s, thing, "test-gated"), small.map(modelInfo), "the account's cut only");
+		assert.deepEqual(await accountModelsOf(s, thing, "test-gated"), small.map(modelInfo), "the account's cut only");
 		assert.deepEqual(await account.definition({ model: own.model("small") }, context), modelDefinition(small[0]!));
 		assert.equal(await account.definition({ model: own.model("large") }, context), null, "cut away");
 	});
@@ -168,11 +124,11 @@ describe("the account", () => {
 				await s!.host.get(ModelProviderAccount, { provider, providerType: own.providerType(providerType) }, context)
 			).definition({ model: own.model("small") }, context);
 		const none = ids.thing("no-row", ModelProviderV2);
-		assert.deepEqual(await modelsOf(s, none, "test-gated"), []);
+		assert.deepEqual(await accountModelsOf(s, none, "test-gated"), []);
 		assert.equal(await definition(none, "test-gated"), null);
-		assert.deepEqual(await modelsOf(s, thing, "test-other"), []);
+		assert.deepEqual(await accountModelsOf(s, thing, "test-other"), []);
 		assert.equal(await definition(thing, "test-other"), null);
-		assert.equal((await modelsOf(s, thing, "test-gated")).length, 1);
+		assert.equal((await accountModelsOf(s, thing, "test-gated")).length, 1);
 	});
 
 	it("tells a provider that won't load as data (catalog failed, no models), and lists them once a new entry loads", async () => {
@@ -207,10 +163,10 @@ describe("the account", () => {
 				failed.kind === "failed" && failed.details.includes("its module won't load"),
 				"the error's own text",
 			);
-			assert.deepEqual(await modelsOf(s!, thing, "test-gated"), [], "no models while it can't load");
+			assert.deepEqual(await accountModelsOf(s!, thing, "test-gated"), [], "no models while it can't load");
 			await s!.w.reload("test-gated", context, entry(true).facet);
 			await until(account.catalog, ({ kind }) => kind === "listed", within("the load again", ctx));
-			assert.equal((await modelsOf(s!, thing, "test-gated", (rows) => rows.length > 0)).length, 1);
+			assert.equal((await accountModelsOf(s!, thing, "test-gated", (rows) => rows.length > 0)).length, 1);
 		}, context);
 	});
 
@@ -287,7 +243,7 @@ describe("the account", () => {
 			}),
 		);
 		assert.deepEqual(
-			(await modelsOf(s, things[0]!, "test-counted")).map(({ model }) => model),
+			(await accountModelsOf(s, things[0]!, "test-counted")).map(({ model }) => model),
 			["small"],
 		);
 		assert.equal(reads, 0, "the large model, cut away, was copied");
@@ -333,7 +289,7 @@ describe("the account", () => {
 		s = await providersServer([{ flow: GATED_FLOW, provider }], [accountModels]);
 		const thing = await s.thing();
 		await createAccount(s, thing, own.providerType("test-gated"), GATED_FLOW);
-		const kept = new WeakRef((await modelsOf(s, thing, "test-gated"))[0]!);
+		const kept = new WeakRef((await accountModelsOf(s, thing, "test-gated"))[0]!);
 		await s.close();
 		s = undefined;
 		assert.ok(await collected([kept]), "a provider's models outlived its entry");

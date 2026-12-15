@@ -14,11 +14,13 @@ session workers   one process per session, host Session({ session }): its own lo
 ```
 
 Beside them: the **supervisor** (restarts a crashed background server, 1 s doubled per crash in a row, at most 30 s:
-`src/supervisor.ts`; one that asked for a restart at once), the
+`src/supervisor.ts`; one that asked for a restart at once; a start that dies before it serves, once one served, again
+after 1, 2, 4, 8 and 16 s, then it gives up), the
 **`p4` command**, and **code-mode threads** inside a worker.
 
 | `src/` | What |
 | --- | --- |
+| `start-check.ts` | whether a restart would start: a checkout's lockfile installed, the built files its bases load not older than their sources, its server's and workers' entries loading (`ServerRuntime.startCheck`) |
 | `bin.ts`, `supervisor.ts` | the command (`start`, `server`, `status`, `stop`, `restart`, `apply`, `list`, `paths`, `restore`) |
 | `stall-watch.ts` | `p4 server`'s watch on its own event loop: a check 5 s late or more is logged |
 | `local-socket.ts`, `local-pipe.ts` | `server.sock`, `supervisor.sock`: each a lock and the command's channel; the short link a socket path too long is bound and connected through (`socketAddress`, `shortLink`); on Windows each a named pipe whose holder proves itself (`local-pipe.ts`) |
@@ -29,11 +31,13 @@ Beside them: the **supervisor** (restarts a crashed background server, 1 s doubl
 | `api/v1/shared/ids.ts`, `api/v1/testing/test-ids.ts` | the typed ids (`WorkspaceId`, `SessionId`, `ThingId`, keys, `KindName`, `EpochMs` with `epochNow`, `epochPlus`, `epochOf` and `NO_TIME`, `FolderPath`, `WorkspacePath`, `ViewId`, `PI_WORKSPACE`; target §2) and the tests' `ids` (`/v1/testing`) |
 | `api/v1/shared/full-paths.ts` | full paths on a machine by its system's rules (POSIX's, Windows'), picked by a path's own spelling: the wire's patterns (`FULL_PATH_PATTERN`, a `TypedPath`'s; `PLACED_PATH_PATTERN`, a `FolderPath`'s: joined as its system joins one), taking a path apart and joining it, its folder, its names below a folder, its words from home, its segments in an address; the page, the server and the worker take paths apart alike |
 | `placed-folder.ts` (`placedFolder`, `/v1/server`), `api/v1/shared/ids.ts` (`mintedFolder`) | the one minting point of a placed folder: a typed path as its machine spells it, through its environment (`canonicalPath`, a folder there), joined; `FolderPath`'s only cast is `mintedFolder`'s (also the base's home, and `/v1/testing`'s `ids.folder`, a test's stand-in that asks no machine: a test realpaths its folder first); `scripts/check-machine-paths.ts` holds the code to it |
+| `shipped-docs.ts` (`SHIPPED_DOCS`, `statShippedDoc`, `readShippedDoc`, `/v1/server`) | the base's docs agents read, `pi:<topic>` (the docs plugin's tools): the overview `docs/pi-roam.md`, the plugin guides, the guides they link and the references (`target-api`, `things`, `sessions` read by section only); each file in `package.json`'s `files`, read through the plugin-file reader at p4's own folder; a topic not in the list reads nothing. A shipped doc stands alone: its relative links name shipped files only, the rest are repository addresses (`test/shipped-docs.test.ts`) |
 | `applying.ts`, `apply-records.ts`, `base-code.ts`, `observed-plugins.ts`, `plugin-failures.ts` | the apply path, its record, base-change detection, the plugins view |
+| `page-plugins.ts`, `page-plugins-server.ts`, `web/page-plugins.ts` | the owner's pages' reports of web facets that failed to load there, into the plugins view's failures |
 | `links.ts`, `route-recovery.ts`, `closing-link.ts`, `current-workers.ts` | open links per sign-in; restarts held against an unsettled start; each session's current worker |
 | `install.ts`, `codemode-worker.ts` | checkout or release layout, the worker's entry and V8 flags |
 | `daemons.ts` | pi-env's daemons (`piEnvDaemons`, through `/v1/server` and `/v1/worker`): `P4_PI_ENV_DAEMONS` (a directory laid out as pi-env's `bin/`), the only place when set (set but naming no directory, or empty, throws); else this machine's own is a checkout's cargo build (`npm run build:daemon` in `packages/env`: release, then debug), then the installed pi-env's `bin/`, which a release carries for every supported system. Another system's daemon (`for(system)`, an SSH host's once its system is detected) comes from the variable's directory when set, else the installed `bin/` (a checkout's build only for this machine's system). A daemon is a regular file, through valid links. Resolved at each call, so a facet's setup can read it |
-| `api/v1/`, `web/` | the API (below); the page base ([page.md](page.md)): one slot, `PageRoot`, the chrome fills; its page facet serves `PageRoot`, `Components`, `PageConnection` and `LinkBase` (the host bridge contributes a framing host's link base), and contributes `pi.follow-links`: one `click` listener on the document (`followLinks(base)`, `api/v1/web/links.ts`) moving the page in place at a plain click on a link to its own address (`ownAddress`, with `LinkBase` and `useLinkHref`, in the same file), the link base read at each click |
+| `api/v1/`, `web/` | the API (below); the page base ([page.md](page.md)): one slot, `PageRoot`, the chrome fills, inside the page-level command scope (`PageCommandScope`); its page facet serves `PageRoot`, `Components`, `PageConnection`, `LinkBase` (the host bridge contributes a framing host's link base), and the commands' `Commands`, `KeyRules`, `CommandMenu` and `KeyLog`, and contributes `pi.follow-links`: one `click` listener on the document (`followLinks(base)`, `api/v1/web/links.ts`) moving the page in place at a plain click on a link to its own address (`ownAddress`, with `LinkBase` and `useLinkHref`, in the same file), the link base read at each click; and `pi.command-keys`: the one `keydown` listener on the window (`dispatchKeys`, `api/v1/web/key-dispatch.ts`; target-api §21, "Commands and keys"), the registries read at each press |
 | `installable.ts`, `web/public/` | the installable app: the manifest, the Pi mark's icons and the service worker, served to anyone with the page's fonts and tokens (`pageAssets`, read once at the start: an edit applies with a restart, and no apply names it), the head's tags and the CSP they need ([page.md](page.md), "Installable and offline") |
 
 **Principals are identity only:** `{ kind: "person", person, name, signIn? }` (a `PersonId`), `{ kind: "worker",
@@ -46,21 +50,28 @@ The route to workers (`admitRoute`) lets the server in, never a worker, and a pe
 
 ## The command, its sockets, a Pi's directories
 
-- **A Pi's directories** (`files.ts`): config (`pi.json`, the owner's plugin root), data (stores, sign-ins, sockets:
+- **A Pi's directories** (`files.ts`): config (`pi.json`, the owner's plugin root, the commands plugin's `keybindings.json`: `ServerRuntime.configDir`, a
+  stopgap until the configuration work's `configFile` lands), data (stores, sign-ins, sockets:
   `ServerRuntime.dataDir`), state (the log: `stateDir`), cache (`cacheDir`), each where the platform puts that kind
-  (`piDirsOn`: Apple's folders on macOS, `pi/pis/<name>` in the XDG base directories elsewhere), or one directory with
-  `--dir`. The layout is shared by every Pi tool and stated once in pi-env's `docs/paths.md`; its fixture
+  (`piDirsOn`: Apple's folders on macOS, the XDG base directories elsewhere; the config in `pi/server/<name>`, the rest
+  in `pi/pis/<name>`), or one directory with `--dir`, and its plugin roots, resolved once (`PiDirs.plugins`): its
+  config's, then the family folder's (`pi/plugins`); `--dir` its own alone. The server's roots are them in order after
+  the built-ins, so a plugin of one name loads from the Pi's own (Chord's discovery takes the first root's and
+  reports the other as a problem).
+  The layout is shared by every Pi tool and stated once in pi-env's `docs/paths.md`; its fixture
   `docs/platform-paths.json` pins `piDirsOn` (`test/files.test.ts`). On macOS no variable is read: the Mac app,
   started from Finder, would not see them. The supervisor's server opens the real paths the command resolved
-  (`P4_PI_DIRS`), also after a crash. Pis of the earlier layout (`~/.pi/p4/<name>`) are moved by hand (README).
+  (`P4_PI_DIRS`), also after a crash. A Pi in `~/.pi/p4/<name>` is moved into this layout by hand (README).
 - **Private directories:** every open makes each 0700 (files 0600) and refuses the home directory, a root, another
   user's, a parent others may change, and for the data directory a path too long for its sockets even through a short
-  link (`checkSocketPaths`). The config directory and its plugin root hold code the server runs: one other users may
+  link (`checkSocketPaths`). The plugin roots and the folders holding them (the config directory, the family folder)
+  hold code the server runs: they are checked first, changing nothing (`checkPluginRoot`), and one other users may
   write to is refused (the owner checks it); its group writing is allowed, as for the parent (a umask of 002 makes a
-  cloned plugin root 0775). In a cache directory others may write to, p4's own entry (`node/`) is removed, nothing
-  else (with `--dir` it is `<dir>/cache`, a name the owner may use). Data and state are
-  declared hidden from agents by the environments plugin (`MachineHost.hidden`); the config is not, so an agent can
-  work on the owner's plugins (with `--dir` the config is in the data directory, so hidden too).
+  cloned plugin root 0775); a plugin root the server makes is 0700, whatever the umask. In a cache directory others
+  may write to, p4's own entry (`node/`) is removed, nothing else (with `--dir` it is `<dir>/cache`, a name the owner
+  may use). Data and state are declared hidden from agents by the environments plugin (`MachineHost.hidden`); the
+  config is not, so an agent can work on the owner's plugins (with `--dir` the config is in the data directory, so
+  hidden too).
 - **`server.sock` is taken first:** it is the lock (a second server on the directory fails) and the channel, one JSON
   request and answer. `{ kind: "status" }` answers `ServerStatus` (pid, workers' pids, port, version, `startedAt`);
   `{ kind: "command", name, args? }` runs that entry of `ServerCommands`, `args` the command line's (JSON, which the
@@ -122,10 +133,13 @@ The route to workers (`admitRoute`) lets the server in, never a worker, and a pe
 - **A restart server code asks for** (`ServerRuntime.restart()`): the server closes and exits `RESTART_EXIT` (75); the
   supervisor starts it again at once, logged "the server restarts", no crash's wait. A foreground `p4 server` only
   stops: `ServerRuntime.supervised` says which (the server has its supervisor's IPC channel), and the owner's Restart on
-  the Plugins page (`pi.control.plugins`' `restart()`) is offered and accepted only where it is true. Each start first
+  the Plugins page (`pi.control.plugins`' `restart()`) is offered and accepted only where it is true. A restart for a
+  base change (that Restart, the agents' tool, `p4 restart`) first asks `ServerRuntime.startCheck` and is refused,
+  the server running on, where the checkout would not start (below, "Apply and restart"). Each start first
   takes the data staged to replace the Pi's (`stagedDir`): once marked complete (`completeStaged`, written last) each
-  staged entry (`server/`, `workers/`) replaces its namesake; unmarked staged data is dropped, so a restore cut off
-  leaves the Pi as it was. The backup's restore uses it (`plugins/backup/onboarding.ts`).
+  staged entry (`server/`, `workers/`, a restore's carry-over file) replaces its namesake; unmarked staged data is
+  dropped, so a restore cut off leaves the Pi as it was. The backup's restore uses it (`plugins/backup/onboarding.ts`,
+  its carry-over `plugins/backup/carry-over.ts`).
 
 A command is a plugin's contribution, never the base's (the control plugin's):
 
@@ -162,7 +176,11 @@ contribute(host, controlPlugin.id("stop"), (self) => {
   link (closed by the server) again within 60 s of the last", so a worker that loses every link does not restart in a
   loop (Chord's workers follow the same rule). A reload the loss interrupts is listed `failed` with that reason: the
   next worker runs the new code, but the apply did not reach this one. A link lost before `ready` is a failed start; a
-  non-zero exit after the worker's own close is a crash. A loss the runner hears once it closes arms nothing.
+  non-zero exit after the worker's own close is a crash. A server's close stops every worker, starting or running: it
+  ends the route's context, each start's, before it closes the workers' links, so that close is a stop (a clean exit,
+  or a crash when the worker's own close fails), never a lost link or a failed start. A loss the runner hears once its
+  object ended (a reload of the runner plugin, a server's close) arms and reports nothing; from that end it also refuses
+  new starts.
 - **The worker** takes its session's `processLock` before it opens its store, so a successor waits for the previous
   worker's exit. Its heartbeat closes its link to the server only after 5 minutes of silence (`SERVER_SILENCE_MS`,
   `src/worker.ts`), not Chord's 30 s: the link is IPC on the same machine, so a server that is gone is seen at once
@@ -193,13 +211,34 @@ things layer among it) and Chord; no plugin's file, a built-in's contract includ
 `test/bases.test.ts` checks it. Files the server reads at its start (the fonts, the tokens, `src/web/public/`) are not
 among them: an edit of one applies with a restart that no apply names.
 
+**A restart never starts a checkout that would not start** (`src/start-check.ts`; target §21 "Plugins"). Before it
+restarts, the control plugin (and `p4 restart`) asks `ServerRuntime.startCheck`, which answers in a few seconds:
+
+- **installed:** `package-lock.json`'s packages are what npm installed (`node_modules/.package-lock.json`, written by
+  every `npm ci` and `npm install`): same version, source, integrity and link, none more or fewer, but a package
+  optional on another system; else "run `npm ci --ignore-scripts`";
+- **built:** no built file of a workspace package (`<package>/dist/`) that the server's or the workers' base loads
+  (Chord's scan, as the base records use) is older than its source in `<package>/src/`; each package's build rewrites
+  all its outputs (`tsc -p`, pi-ai's data copied), so an older output is a source written since the build; else "run
+  `npm run build`";
+- **loads:** `node <the command's flags> bin.ts --version` and `node <the workers' flags> worker.ts` exit 0: every
+  module of their static graphs resolves, links and evaluates as at a start (the 2026-12-15 incident: a checkout of a
+  newer main without a build, whose base imported a pi-ai `dist/` file only a build makes).
+
+Refused, the error lists each problem with what to run, and the server keeps running. A release is always ready.
+What no check sees (a start step failing: a store, a migration, a port) the supervisor meets: once a start of it
+served, a start that dies before it serves is started again, the same command line (a checkout's files are what is on
+disk; no older copy exists), after 1, 2, 4, 8 and 16 s, logged "the server died before it served (exit 1); starting it
+again in 1000 ms (1 of 5)", then "... giving up". The start that serves gets the failed ones (`FAILED_STARTS`,
+`ServerRuntime.failedStarts`): `p4 status`' "failed starts" row and the agents' restart answer say them, with the log.
+
 **One apply path:** `ServerRuntime.apply`, behind `p4 apply`, `ControlPlugins`' `apply()` and `testServer.apply` (and
 the agents' `pi__control__plugins__apply`).
 One at a time; a requester's abort counts only before the rollout's first step; recorded in
 `server/last-apply.json`. Base files are recorded at the first apply or once the owner holds `ControlPlugins`.
 
 **A hung recording never holds an apply for good** (`BASE_RECORD_MS` in `src/base-code.ts`, 3 minutes; on an idle
-machine each recording takes about 0.4 s, the gates' worst was 50 s): a Node base's scan past it has its base child
+machine each recording takes about 0.4 s, the worst in the gates 50 s): a Node base's scan past it has its base child
 killed and is answered "base not compared: server: the scan took longer than 180 s", tried again at the next apply. The
 page's build is the web surface's own, its one build: p4 never ends it. Past its deadline every apply stops waiting for
 it (the deadline counts once) and answers "base not compared: web: ..."; the scans start then, and the page's step
@@ -207,6 +246,15 @@ fails its host without waiting for that build, so its plugins stay dirty until a
 The build's record is added once it ends, and the next apply compares it. The deadline counts from the recording's start
 (the first apply, or the owner opening the Plugins page): a page request may have begun the build earlier inside Chord's
 web surface, which tells no one when, so that first apply waits a full deadline though the build began earlier.
+
+**The selection store** (`src/selection-store.ts`): the plugins' switches and sources, which discovery needs before
+any plugin loads, live in the base's local `pi.plugin-state.store` (`PluginStateStore`, served by the base's facet
+`pi.server`), in the server store, so a backup carries them. The start reads them below Chord, in SQL on the closed
+file (`readSelectionStore`), after a staged restore is taken: no facet is served before the first discovery, which
+the selection filters. Each table's record in Chord's catalog is checked first, with Chord's own refusals; the columns
+read keep their meaning at every version ([data.md](data.md) "Read before Chord: the selection store"). Turning
+plugins off and on reads and writes it: [ERNDL-1666 Turn any plugin off and on in Pi's
+Settings](https://linear.app/earendil/issue/ERNDL-1666), planned.
 
 ## The API surface
 
@@ -243,7 +291,7 @@ web surface, which tells no one when, so that first apply waits a full deadline 
 - **Not exported:** `withoutAbortSignal` (work that outlives its caller runs under its object's own context, as
   `self.onLive`'s) and `pluginFile`, which Chord binds to each plugin's folder through the facet's loader, so no `/v1`
   module can pass it on: a facet imports it from `@earendil-works/chord/plugins` itself, the one Chord import a facet
-  has (plugins.md §1; awaiting Mario's yes); no `terminal` facet kind.
+  has (plugins.md §1; awaiting approval); no `terminal` facet kind.
 
 ## The test harness
 
@@ -323,8 +371,8 @@ self.contribute(WorkerRunnerWraps, (inner): WorkerRunner => ({
 }));
 ```
 
-**A closure that outlives its call keeps its scope:** V8 keeps one context per scope, so every open link kept its
-request (headers, cookie).
+**A closure that outlives its call keeps its scope:** V8 keeps one context per scope, so every open link would keep
+its request (headers, cookie).
 
 ```ts
 // wrong: inside linkOpened(table, request, close)
@@ -336,8 +384,8 @@ return ends.length === 0 ? undefined : disposerOf(ends);
 **Revoking a device with `host.revoke`** ends shared objects on every device. Delete the sign-in's row, then
 `runtime.value.closeLinks(signIn)`.
 
-**A persisted state with a random `initial`:** initial values are never stored, so every start made a new key and
-signed every browser out. Use an empty initial value and write a generated one once; a restart test pins it.
+**A persisted state with a random `initial`:** initial values are never stored, so every start would make a new key
+and sign every browser out. Use an empty initial value and write a generated one once; a restart test pins it.
 
 **Holding right after an apply that reloads the runner plugin:** the next runner comes only after the old one closed.
 
@@ -349,9 +397,9 @@ await until(await t.host.registry(WorkerRunners, ctx), (runner) => runner !== un
 **A dependency that imports by a computed path** works from source and fails in a release: the bundle has only its
 chunks next to the importing module. pi-ai loads its OAuth flows (a sign-in, and every request's auth of an OAuth
 credential) and Bedrock's request code that way unless a host registers literal imports;
-`src/api/v1/shared/providers.ts` registers both beside `loadProvider`, on every host that loads a provider. The signed
-nightly's sign-ins failed with `Cannot find module …/dist/chunks/anthropic.js`; the release test loads both on the
-server and a worker.
+`src/api/v1/shared/providers.ts` registers both beside `loadProvider`, on every host that loads a provider. Without
+them a signed nightly's sign-ins fail with `Cannot find module …/dist/chunks/anthropic.js`; the release test loads
+both on the server and a worker.
 
 ```ts
 // wrong: a module p4 bundles, loading by a path built at runtime
@@ -361,9 +409,9 @@ registerLazyOAuthFlows();
 registerLazyBedrockProvider();
 ```
 
-**Linux-only facts:** p4 failed on an Android phone whose kernel lacks `/proc/<pid>/task/<pid>/children` and which
-refused a hard link. A process says its state over IPC or a marker file; a private file is written with
-`writePrivate` (temporary, synced, renamed).
+**Linux-only facts:** relying on them makes p4 fail on an Android phone whose kernel lacks
+`/proc/<pid>/task/<pid>/children` and which refuses hard links. A process says its state over IPC or a marker file;
+a private file is written with `writePrivate` (temporary, synced, renamed).
 
 ## Reference code
 
@@ -389,8 +437,8 @@ Under `apps/p4/`:
 
 ## Don't copy
 
-- `src/api/v1/testing/test-server.ts` (`serverStubs`) and `test/topology.ts` (`topology`) build the server's runtime value
-  `src/server.ts` builds: the same lines three times. A worker's is `workerRuntime` (`src/worker.ts`).
+- `src/api/v1/testing/test-server.ts` (`serverStubs`) and `test/topology.ts` (`topology`) build the server's runtime
+  value `src/server.ts` builds: the same lines three times. A worker's is `workerRuntime` (`src/worker.ts`).
 - `src/route-recovery.ts` (`Unsettled`): five booleans where a tagged state belongs.
 - `src/server.ts` `startServer` (230 lines): a map of the start, not a model of function size.
 - `src/api/v1/shared/providers.ts`: the one sanctioned dynamic import in server and worker code (memory, measured). The
@@ -402,14 +450,15 @@ Under `apps/p4/`:
 
 - `reportError` records on telemetry with [ERNDL-715 Telemetry](https://linear.app/earendil/issue/ERNDL-715).
 - Windows, in progress: every command says so first (`WINDOWS_IN_PROGRESS` in `src/bin.ts`), and each refusal of what
-  Windows does not have yet carries the same words, "p4 on Windows is in progress (ERNDL-1059)", so a search finds
+  Windows does not have yet carries the same words, "Pi Roam on Windows is in progress (ERNDL-1059)", so a search finds
   them all: the ssh plugin's SSH hosts (`runtime.ts`: a Unix socket broker, master connections). The secrets plugin's
   built-in key vault works there, its key unencrypted and protected only by the profile's access list
   (`file-vault.ts`, `WINDOWS_KEY_FILES`), which the same first words say; a key wrapped by the system (DPAPI) or an
   access list p4 sets and checks is later work. The processes remain: a stop that has to kill
   ends each process at once (any signal is `TerminateProcess`; a negative pid ends its leader alone), the supervisor's
   stop of its server is no clean close, and detached workers outlive a crashed server until their link drops:
-  [ERNDL-1059 Platform hardening of the command channel: Windows named pipes, the takeover guard](https://linear.app/earendil/issue/ERNDL-1059).
+  [ERNDL-1059 Platform hardening of the command channel: Windows named pipes, the takeover
+  guard](https://linear.app/earendil/issue/ERNDL-1059).
 
 ## Where to read next
 
@@ -420,6 +469,7 @@ Under `apps/p4/`:
 | a command | `src/bin.ts` (usage, `status`), `src/local-socket.ts` (`ServerStatus`), `plugins/control/server.ts` |
 | how workers run | `plugins/runner/{local-runner,worker-process,server,worker}.ts`; `src/server.ts` (`usedRunner`, `startWorker`) |
 | apply, restart needed | `src/applying.ts`, `src/base-code.ts`, `test/apply.test.ts`, `test/bases.test.ts` |
+| a restart refused, the supervisor's tries | `src/start-check.ts`, `src/supervisor.ts`, `test/start-check.test.ts`, `test/command.test.ts` ("the supervisor") |
 | links and sign-ins at the route | `src/links.ts`, `src/route-recovery.ts`, `plugins/sign-in/sign-ins.ts` |
 | an API name | `target-api.md` §2, `test/entry-points.test.ts`, `test/api.test.ts` |
 | release, worker flags | `src/install.ts`, `test/release/release.test.ts` |
@@ -428,4 +478,5 @@ Under `apps/p4/`:
 | the harness | `src/api/v1/testing.ts` and `src/api/v1/testing/`, `test/{topology,support,until,copied,mutate,mutations}.ts` |
 | page stand-ins | `src/api/v1/testing-page.ts`, `src/api/v1/testing/page/` (`page-stand-ins.ts`, then `model.ts`, `objects.ts`), `test/page-stand-ins.test.tsx` |
 | the page base | [page.md](page.md); `src/web/page.tsx`, `page-facet.ts`; `src/api/v1/web/{route,links,page-history,sheet,popup,viewport,held}.ts` |
+| commands and keys | target-api §21 "Commands and keys"; `src/api/v1/web/{commands,scope-walk,command-scope,key-bindings,key-dispatch,key-events,pending-key,popup,overlay-wrappers}.ts`, `src/api/v1/shared/key-names.ts`; `test/key-dispatch.stand-ins.test.tsx` on `test/plugins/commands-probe/` |
 | Chord's routes, workers, reload | Chord `docs/design.md` §23 and §21, `docs/http-workers/book.md` |

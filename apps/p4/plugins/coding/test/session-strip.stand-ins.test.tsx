@@ -1,29 +1,35 @@
 // A session's area on a phone (`session-strip.tsx`, `area-moves.ts`; target §20 "The session frame", §21 "Back, reload,
 // links") on page stand-ins (`coding-stand-ins.tsx`), from the side entries and cards of `test/plugins/coding-side`,
 // a card (the chrome's test kind) in Deploy fix and its conversation (`test/conversation-stand-in.ts`), with the exact
-// history moves of each step: no strip with Chat alone; a header toggle shows its entry under the strip (Chat, then the
-// entry with ×), the transcript hidden, a step, and Back returns to Chat; from one view to another is a replace, so
+// history moves of each step: the strip with Chat alone holds the "+" chip, and its menu offers the entries not open;
+// a pick shows its entry under the strip (Chat, then the entry with ×), the transcript hidden, a step, and Back returns
+// to Chat; from one view to another is a replace, so
 // Back from any view lands on Chat, and the transcript stayed mounted under the views; an entry's `go` replaces on a
 // phone; the agent's open (no focus) adds its chip with a dot and switches nothing (no step), a tap shows it (a step)
 // and the dot goes; × on the shown chip closes it in place and Chat shows; Things · N ends the strip while the session
-// has a thing. The row of many chips (their widths, scrolled into view) and the transcript hidden by the stylesheet in
+// has a thing. A thing whose view keeps mounted (`keepMounted`) stays mounted, hidden, while Chat shows, and shows
+// the same mount, its state kept, when its chip is tapped again. The row of many chips (their widths, scrolled into view) and the transcript hidden by the stylesheet in
 // a browser: `session-strip.test.ts` (ERNDL-1768).
 
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
-import { constant, BACKGROUND_CONTEXT as context, sessionOf } from "@earendil-works/p4/v1";
+import { constant, BACKGROUND_CONTEXT as context, defineFacet, sessionOf, Translations } from "@earendil-works/p4/v1";
 import { ids, PHONE } from "@earendil-works/p4/v1/testing";
 import { type PageStandIns, standIn } from "@earendil-works/p4/v1/testing/page";
+import { DescriptionIcon, thingPage } from "@earendil-works/p4/v1/web";
 import { waitFor } from "@testing-library/dom";
+import { useState } from "react";
+import { addView, codingStandIns, DEPLOY_FIX, P3, PI, sessionModels } from "../../../test/coding-stand-ins.tsx";
 import { type ConversationStandIn, conversationStandIn } from "../../../test/conversation-stand-in.ts";
 import { pathTo } from "../../../test/page-tools.ts";
-import { CardKind } from "../../../test/plugins/chrome-kinds/contract.ts";
+import { CardKind, label } from "../../../test/plugins/chrome-kinds/contract.ts";
+import { chromeKindsPlugin } from "../../../test/plugins/chrome-kinds/plugin.ts";
 import chromeKinds from "../../../test/plugins/chrome-kinds/web.tsx";
 import codingSide from "../../../test/plugins/coding-side/web.tsx";
 import { CodingApp } from "../contract.ts";
-import { codingStandIns, DEPLOY_FIX, P3, PI, sessionModels } from "./coding-stand-ins.tsx";
 
 const NOTES = "p4-test-coding-side.notes";
+const OTHER = "p4-test-coding-side.other";
 /** The transcript's pane id. */
 const CHAT = "transcript";
 /** A card in Deploy fix, named Plan: a thing with views. */
@@ -35,10 +41,15 @@ let page: PageStandIns | undefined;
 let conversations: ConversationStandIn | undefined;
 
 afterEach(async () => {
-	await page?.close(context);
-	await conversations?.close(context);
-	page = undefined;
+	// The harness closes also when the page's close throws (its errors), after the page.
+	const previous = conversations;
 	conversations = undefined;
+	try {
+		await page?.close(context);
+	} finally {
+		page = undefined;
+		await previous?.close(context);
+	}
 });
 
 /** The element `selector` finds, once there. */
@@ -101,23 +112,34 @@ async function opened(card: boolean): Promise<PageStandIns> {
 		},
 		context,
 	);
-	await present(`[data-coding-side-toggle='${NOTES}']`);
+	await present("[data-coding-strip] [data-coding-add]");
 	return page;
 }
 
 describe("a session's area on a phone, on stand-ins", () => {
-	it("shows an entry under the strip from its toggle, a step, and Back returns to Chat", async () => {
+	it("shows an entry under the strip from the + chip's menu, a step, and Back returns to Chat", async () => {
 		page = await opened(false);
-		assert.ok(document.querySelector("[data-coding-strip]") === null, "no strip with Chat alone");
+		assert.deepEqual(chips(), [CHAT], "Chat alone, with the + chip");
 		let seen = page.log.moves.length;
-		await page.user.click(await present(`[data-coding-side-toggle='${NOTES}']`));
+		await addView(page, NOTES);
 		await landed(address(["~side", NOTES]));
 		await present("[data-side-entry='notes']");
 		assert.deepEqual(
 			page.log.moves.slice(seen),
 			[{ kind: "push", to: address(["~side", NOTES]) }],
-			"the toggle shows the entry",
+			"the pick shows the entry",
 		);
+		await page.user.click(await present("[data-coding-strip] [data-coding-add]"));
+		await present(`[data-coding-add-menu] [data-coding-add-item='${OTHER}']`);
+		assert.deepEqual(
+			[...document.querySelectorAll<HTMLElement>("[data-coding-add-menu] [data-coding-add-item]")].map(
+				(item) => item.dataset.codingAddItem,
+			),
+			[OTHER],
+			"an entry with one tab is offered only while it isn't open",
+		);
+		await page.user.keyboard("{Escape}");
+		await gone("[data-coding-add-menu]");
 		seen = page.log.moves.length;
 		assert.deepEqual(chips(), [CHAT, `side:${NOTES}`]);
 		assert.equal(chatHidden(), true, "the transcript hidden");
@@ -149,7 +171,7 @@ describe("a session's area on a phone, on stand-ins", () => {
 			"Chat to a view: a step",
 		);
 		seen = page.log.moves.length;
-		await page.user.click(await present(`[data-coding-side-toggle='${NOTES}']`));
+		await addView(page, NOTES);
 		await landed(address(["~side", NOTES]));
 		assert.deepEqual(
 			page.log.moves.slice(seen),
@@ -211,6 +233,58 @@ describe("a session's area on a phone, on stand-ins", () => {
 		// The strip stays for Things · N, its last chip, while the session has a thing.
 		assert.deepEqual(chips(), [CHAT]);
 		await present("[data-coding-strip] [data-coding-things]");
+		assert.deepEqual(page.errors, []);
+	});
+});
+
+/** A card's view with state of its own (a field's text) that keeps mounted, in place of the chrome-kinds' views. */
+const keptCard = defineFacet((_host, self) => {
+	self.contribute(Translations, chromeKindsPlugin.messages({ en: { card: "Card", front: "Front" } }).translations);
+	thingPage(self, CardKind, {
+		title: label("card"),
+		icon: DescriptionIcon,
+		views: [
+			{
+				id: chromeKindsPlugin.view("front"),
+				title: label("front"),
+				area: "main",
+				component: KeptField,
+				keepMounted: true,
+			},
+		],
+	});
+});
+
+/** The kept card's view: a field whose text is its state. */
+function KeptField() {
+	const [text, setText] = useState("");
+	return <input data-kept-card="" onChange={(event) => setText(event.target.value)} value={text} />;
+}
+
+describe("a view kept mounted on a phone, on stand-ins", () => {
+	it("stays mounted, hidden, while Chat shows, and shows the same mount again", async () => {
+		page = await codingStandIns(
+			{
+				address: address(["~thing", plan]),
+				viewport: PHONE,
+				facets: [{ name: "kept-card", facet: keptCard }],
+				serve: [standIn(CardKind, () => ({ size: constant("big") })), sessionModels()],
+				thingsInDeployFix: [{ thing: plan, kind: CardKind.name, name: "Plan", ticks: ["use"] }],
+			},
+			context,
+		);
+		const field = await present("[data-kept-card]");
+		assert.ok(field instanceof HTMLInputElement);
+		await page.user.type(field, "kept");
+		await page.user.click(await present(`[data-coding-chip='${CHAT}'] button[role='tab']`));
+		await waitFor(() => assert.equal(chatHidden(), false, "Chat shows"));
+		await waitFor(() => assert.ok(field.closest(`[data-coding-strip-kept='${PLAN}']`) !== null, "Plan kept, hidden"));
+		assert.ok(document.querySelector("[data-kept-card]") === field, "the same mount");
+		await page.user.click(await present(`[data-coding-chip='${PLAN}'] button[role='tab']`));
+		await waitFor(() => assert.ok(field.closest(`[data-coding-strip-body='${PLAN}']`) !== null, "Plan shows"));
+		assert.ok(document.querySelector("[data-kept-card]") === field, "the same mount, shown");
+		assert.equal(field.value, "kept", "its state kept");
+		assert.equal(chatHidden(), true, "the transcript hidden");
 		assert.deepEqual(page.errors, []);
 	});
 });

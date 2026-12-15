@@ -1,6 +1,7 @@
-// The coding app's frame (`app-frame.tsx`) on page stand-ins (`coding-stand-ins.tsx`): collapsing and opening the
-// sidebar moves no history (neither is a step); the owner's Plugins chip leads the title bar, at the rail's head, while
-// a plugin changed, never among the session's items. The frame in a browser on the real server: `app-frame.test.ts`
+// The coding app's frame (`app-frame.tsx`) on page stand-ins (`coding-stand-ins.tsx`): the sidebar's collapse control in
+// the rail's foot, first while expanded, over ⚙ while collapsed, named by what a press does with `aria-expanded`;
+// collapsing and opening the sidebar moves no history (neither is a step); a desktop's title bar holds no item of the
+// app, the owner's Plugins chip at its end while a plugin changed. The frame in a browser on the real server: `app-frame.test.ts`
 // (ERNDL-1768).
 
 import assert from "node:assert/strict";
@@ -10,7 +11,7 @@ import { ControlPlugins, type PluginsStatus } from "@earendil-works/p4/v1/contro
 import { DESKTOP } from "@earendil-works/p4/v1/testing";
 import { type PageStandIns, standInValue } from "@earendil-works/p4/v1/testing/page";
 import { waitFor } from "@testing-library/dom";
-import { at, codingStandIns, DEPLOY_FIX, P3, PI } from "./coding-stand-ins.tsx";
+import { at, codingStandIns, DEPLOY_FIX, P3, PI } from "../../../test/coding-stand-ins.tsx";
 
 let page: PageStandIns | undefined;
 
@@ -29,11 +30,39 @@ function present(selector: string): Promise<HTMLElement> {
 }
 
 const BAR = "[data-title-bar]";
-const HEADER = "[data-coding-session-header]";
-const COLLAPSE = `${BAR} [data-coding-rail-collapse]`;
+const FOOT = "[data-coding-sidebar] [data-coding-rail-foot]";
+const COLLAPSE = `${FOOT} [data-coding-rail-collapse]`;
 const RAIL = "[data-coding-sidebar] [data-coding-rail]";
 
+/** The rail foot's controls in order, by their marks. */
+function foot(): string[] {
+	return [...document.querySelectorAll<HTMLElement>(`${FOOT} > *`)].map((e) =>
+		e.dataset.codingRailCollapse !== undefined
+			? "collapse"
+			: e.dataset.codingThingsSwitch !== undefined
+				? "things"
+				: e.dataset.codingPiSettings !== undefined
+					? "⚙"
+					: e.outerHTML.slice(0, 60),
+	);
+}
+
 describe("the coding app's sidebar", () => {
+	it("has its collapse control in the rail's foot: first while expanded, over ⚙ while collapsed (desktop)", async () => {
+		page = await codingStandIns({ address: at([PI, P3, DEPLOY_FIX]), viewport: DESKTOP }, context);
+		await present(`${FOOT} [data-coding-pi-settings]`);
+		assert.deepEqual(foot(), ["collapse", "things", "⚙"]);
+		const control = await present(COLLAPSE);
+		assert.equal(control.getAttribute("aria-expanded"), "true");
+		assert.equal(control.getAttribute("aria-label"), "Collapse sidebar");
+		assert.ok(document.querySelector(`${BAR} [data-coding-rail-collapse]`) === null, "not in the title bar");
+		await page.user.click(control);
+		await waitFor(() => assert.equal(document.querySelector(COLLAPSE)?.getAttribute("aria-expanded"), "false"));
+		assert.equal(document.querySelector(COLLAPSE)?.getAttribute("aria-label"), "Expand sidebar");
+		assert.deepEqual(foot(), ["collapse", "⚙"]);
+		assert.deepEqual(page.errors, []);
+	});
+
 	it("moves no history as it collapses and opens: neither is a step (desktop)", async () => {
 		page = await codingStandIns({ address: at([PI, P3, DEPLOY_FIX]), viewport: DESKTOP }, context);
 		await present(RAIL);
@@ -49,7 +78,7 @@ describe("the coding app's sidebar", () => {
 });
 
 describe("the app's items in the title bar", () => {
-	it("shows the owner's Plugins chip leading the title bar while a plugin changed (desktop)", async () => {
+	it("holds no item of the app on a desktop, the owner's Plugins chip at its end while a plugin changed (desktop)", async () => {
 		// The owner's `pi.control.plugins`: its status the case's, its lists empty.
 		const status = standInValue<PluginsStatus>({ kind: "none" });
 		page = await codingStandIns(
@@ -60,7 +89,15 @@ describe("the app's items in the title bar", () => {
 			},
 			context,
 		);
-		await present(`${BAR} [data-coding-rail-head] [data-switcher]`);
+		await present(RAIL);
+		await present(`${BAR} [data-title-bar-slot="end"]`);
+		assert.deepEqual(
+			[...document.querySelectorAll(`${BAR} [data-title-bar-slot="items"] :is(button, a):not([hidden])`)].map((e) =>
+				e.outerHTML.slice(0, 60),
+			),
+			[],
+			"no item of the app in a desktop's bar",
+		);
 		await waitFor(() =>
 			assert.ok(
 				page!.frames.holds().some(({ contract }) => contract === ControlPlugins.name),
@@ -69,8 +106,11 @@ describe("the app's items in the title bar", () => {
 		);
 		assert.ok(document.querySelector("[data-plugins-chip]") === null, "no chip while nothing changed");
 		status.set({ kind: "changed", count: 1 });
-		await present(`${BAR} [data-coding-rail-head] [data-plugins-chip]`);
-		assert.ok(document.querySelector(`${HEADER} [data-plugins-chip]`) === null, "not among the session's items");
+		await present(`${BAR} [data-title-bar-slot="end"] [data-plugins-chip]`);
+		assert.ok(
+			document.querySelector(`${BAR} [data-title-bar-slot="items"] [data-plugins-chip]`) === null,
+			"not among the session's items",
+		);
 		assert.deepEqual(page.errors, []);
 	});
 });

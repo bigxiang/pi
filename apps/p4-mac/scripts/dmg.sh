@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/bash
 # Packs a signed Pi.app into a DMG (ERNDL-1375) as p2-mac does: HFS+ (an APFS image of the same app compresses to
 # more than twice the size), LZMA-compressed (ULMO), with a link to /Applications. Signed by the identity
 # DEVELOPMENT_TEAM and CODE_SIGN_IDENTITY name (scripts/release-env.sh, as sign-app.sh), with a secure timestamp and an
@@ -10,6 +10,7 @@
 #
 #   ./scripts/dmg.sh <Pi.app>   → build/dist/Pi.dmg
 set -euo pipefail
+unset CDPATH
 [ $# = 1 ] || {
 	echo "usage: dmg.sh <Pi.app> (the identity: scripts/release-env.sh)" >&2
 	exit 1

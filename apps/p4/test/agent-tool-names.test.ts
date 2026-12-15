@@ -34,13 +34,16 @@ const folder = (path: string) => fileURLToPath(new URL(`../${path}/`, import.met
 const BUILT_IN = [
 	"plugins/mentions",
 	"plugins/notes",
+	"plugins/markdown-documents",
 	"plugins/tools",
 	"plugins/coding",
 	"plugins/providers",
 	"plugins/environments",
+	"plugins/docs",
 	"plugins/prompt",
 	"plugins/terminals",
 	"plugins/ports",
+	"plugins/search",
 ].map(folder);
 
 /**
@@ -58,14 +61,25 @@ const ADDED = [
 	.map(folder)
 	.concat(TEST_PLACES);
 
-/** Every tool behind code mode, sorted: the kinds' tools, the things plugin's lookups, the terminals, the walk's gate. */
+/**
+ * Every tool behind code mode, sorted: the kinds' tools, the things plugin's lookups, the docs, the terminals, the walk's
+ * gate.
+ */
 const INVENTORY = [
 	"acme__tally__tally__add",
 	"acme__tally__tally__make",
 	"acme__tally__tally__read",
+	"docs__list",
+	"docs__read",
+	"history__read",
+	"history__search",
 	"p4_test_harness_probe__counter__add",
 	"p4_test_harness_probe__counter__list",
 	"pi__coding__project__make",
+	"pi__markdown_documents__document__edit",
+	"pi__markdown_documents__document__make",
+	"pi__markdown_documents__document__read",
+	"pi__markdown_documents__document__write",
 	"pi__notes__notes__add",
 	"pi__notes__notes__edit",
 	"pi__notes__notes__make",

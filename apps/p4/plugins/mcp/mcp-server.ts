@@ -1,12 +1,9 @@
-// The MCP server kind on the server (`thingServer`): its object over the store (how it is reached, under Edit) and its
-// connection (`McpConnection`, shared by every holder: status and tools under Read, input schemas and `call` under
-// Use, `reconnect` under Edit), and its hooks. A make and `setTransport` store the transport: an address that parses;
-// a stdio one runs a program on This device, so a person must pass the machine rule there, in the place they make or
-// change it, as the session they start would (`checkMachine`): Use of This device (server code may), and its folder is
-// placed there (`placedLocation`: This device's spelling is what is stored; a missing folder refuses). `signIn` adopts the
-// caller's finished sign-in of the MCP server flow (`sign-in-flow.ts`) that `startSignIn` started for this server, and
-// keeps it (`McpSignIns`, the store's one writer, with Secrets); `signOut` drops it. `deleted` drops the stored data
-// (Secrets drops the thing's secrets); the connection ends with its last holder.
+// The MCP server kind on the server (`thingServer`): its object over the store, its connection and its hooks. A stdio
+// transport runs a program on This device, so making or changing one passes the machine rule there, as the session it
+// starts would (`checkMachine`): Use of This device (server code may), and its folder placed there (This device's
+// spelling is stored; a missing folder refuses). `setAlias` stores the alias, which names its tools only: the sign-in
+// stays the thing's. `signIn` adopts only the caller's finished sign-in that `startSignIn` started for this server. The
+// connection is shared by every holder and ends with its last holder.
 
 import {
 	type Caller,
@@ -15,7 +12,6 @@ import {
 	forbidden,
 	invalid,
 	type P4Principal,
-	type PersonId,
 	type WorkspaceId,
 } from "@earendil-works/p4/v1";
 import { type MachineId, ThisDevice } from "@earendil-works/p4/v1/environments";
@@ -26,7 +22,7 @@ import { McpConnection } from "./connection.ts";
 import { McpSignInSources } from "./contract.server.ts";
 import { McpServerKind, type McpTransport, type McpTransportInput } from "./contract.ts";
 import { messages } from "./messages.ts";
-import { MCP_FLOW } from "./own.ts";
+import { MCP_FLOW, personOf } from "./own.ts";
 import { McpSignIns } from "./sign-ins.ts";
 import { McpStore } from "./store.ts";
 
@@ -49,6 +45,7 @@ export function serveMcpServer(host: FacetHost<P4Principal>): void {
 			};
 			return {
 				transport: () => self.derive([stored], ([value]) => value.transport),
+				alias: () => self.derive([stored], ([value]) => value.alias),
 				source: () =>
 					self.derive([stored, sources], ([{ source }, byName]) =>
 						source === "" ? null : { label: byName.get(source)?.label ?? messages.message("sourceGoneLabel") },
@@ -63,6 +60,10 @@ export function serveMcpServer(host: FacetHost<P4Principal>): void {
 					await unsourced(ctx);
 					const placed = await placedTransport(transport, workspace, caller, ctx);
 					await signIns.setTransport({ server: thing, transport: placed }, ctx);
+					return null;
+				},
+				setAlias: async ({ alias }, ctx) => {
+					await signIns.setAlias({ server: thing, alias }, ctx);
 					return null;
 				},
 				reconnect: (ctx) => connection.reconnect(ctx),
@@ -115,12 +116,6 @@ export function serveMcpServer(host: FacetHost<P4Principal>): void {
 			await (await ctx.get(McpSignIns, {})).deleted({ server: thing }, ctx);
 		},
 	});
-}
-
-/** The person `caller` is: Edit, which gives the sign-in, is people's (server code signs in nowhere). */
-function personOf(caller: Caller): PersonId {
-	if (caller.kind !== "person") throw invalid("args", "mcp: only a person signs in at an MCP server");
-	return caller.person;
 }
 
 /**

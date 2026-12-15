@@ -1,11 +1,8 @@
-// The folder picker (`LocationPicker`, `/v1/web/sessions`; the start screen's pill is its `look="pill"`): where a
-// session works, as its words ("🖥 This device · ~/code/pi ▾" in the model picker's ghost look, a settings row's
-// value "~/code/pi · This device ›", or a session header's line "slayer · ~/code/pi"), a press opening its choices
-// (`location-sheet.tsx`) in the one picker frame (`PickerShell`: a popover on a desktop, a sheet on a phone that Back
-// closes first, staying a sheet across a rotation while open; each opening at the choosing step). A folder picked
-// there is handed on and closes it. Read-only without `onChange`: the words alone (`location-words.tsx`).
+// The folder picker (`LocationPicker`, `/v1/web/sessions`): where a session works, as its words, a press opening its
+// choices in the one picker frame (`PickerShell`). Read-only without `onChange`: the words alone. The icon look is a
+// computer icon whose tooltip has the words (a pointer resting on it).
 
-import { Button } from "@earendil-works/elanor-react";
+import { Button, IconButton, type IconButtonProps, Tooltip } from "@earendil-works/elanor-react";
 import {
 	ChevronRightIcon,
 	ComputerIcon,
@@ -13,6 +10,7 @@ import {
 	PickerShell,
 	useMessages,
 } from "@earendil-works/p4/v1/web";
+import type { ReactNode } from "react";
 import type { LocationPickerProps } from "./contract.web.ts";
 import styles from "./location-picker.module.css";
 import { LocationChoices } from "./location-sheet.tsx";
@@ -34,14 +32,17 @@ export function LocationPickerView({ workspace, value, onChange, empty, look }: 
 			<button className={styles.line} data-sessions-location="" type="button">
 				{words}
 			</button>
-		) : look === "pill" ? (
+		) : look === "icon" ? (
+			<LocationIcon data-sessions-location="" label={t("whereItWorks")} tip={words} />
+		) : look === "pill" || look === "phrase" ? (
+			// The phrase's words carry the computer icon before the machine; the pill's leads.
 			<Button
 				className={styles.pill}
 				data-sessions-location=""
 				density="compact"
 				hierarchy="tertiary"
 				iconEnd={<KeyboardArrowDownIcon />}
-				iconStart={<ComputerIcon />}
+				iconStart={look === "pill" ? <ComputerIcon /> : undefined}
 			>
 				<span className={styles.words}>{words}</span>
 			</Button>
@@ -70,5 +71,30 @@ export function LocationPickerView({ workspace, value, onChange, empty, look }: 
 				/>
 			)}
 		</PickerShell>
+	);
+}
+
+/**
+ * The icon look's trigger: a ghost computer icon named `label`, its tooltip `tip` (where it is); `rest` the props a
+ * picker's trigger hands its element.
+ */
+export function LocationIcon({
+	label,
+	tip,
+	...rest
+}: { readonly label: string; readonly tip: ReactNode } & Omit<IconButtonProps, "children">) {
+	return (
+		<Tooltip.Root>
+			<Tooltip.Trigger
+				render={<IconButton {...rest} aria-label={label} className={styles.icon} hierarchy="tertiary" />}
+			>
+				<ComputerIcon />
+			</Tooltip.Trigger>
+			<Tooltip.Portal>
+				<Tooltip.Positioner>
+					<Tooltip.Popup data-sessions-location-tip="">{tip}</Tooltip.Popup>
+				</Tooltip.Positioner>
+			</Tooltip.Portal>
+		</Tooltip.Root>
 	);
 }

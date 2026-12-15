@@ -1,12 +1,5 @@
-// The things layer's promised server objects (target §2, §4, §10, §21): `Things`, through which server code of any
-// plugin makes a thing or a workspace (`makeThing`, `makeWorkspace`, typed by the kind), deletes, renames and names a
-// thing wherever it lives, finds the machine's owner, asks a caller's answer now and
-// whether workspaces are archived, puts the Pi in a restore and ends it (`beginRestore`, `endRestore`: no change taken
-// meanwhile, `restores.ts`), offers its app as the install's default (`offerDefaultApp`), `thingIdFor` (the id
-// of a thing kept with a key, `keyed-make.ts`), and `People`, persons'
-// names (a facade over the store's named query, ERNDL-1290) and the people writes of a sign-in; and `HasWorkspaceOfKind`,
-// `hasWorkspaceOfKind` live (one object per kind, read again at the World's pulses, `pulse-reads.ts`). All trusted,
-// server code only: the store they forward to checks no caller.
+// The things layer's promised server objects (target §2, §4, §10, §21): `Things`, `People`, `HasWorkspaceOfKind`.
+// All trusted, server code only: the store they forward to checks no caller.
 
 import type {
 	Context,
@@ -16,6 +9,7 @@ import type {
 	P4Principal,
 	Reference,
 	Static,
+	ThingId,
 	Watchable,
 	WorkspaceId,
 } from "@earendil-works/p4/v1";
@@ -33,6 +27,7 @@ import type { Source } from "./contract.ts";
 import { derivedId } from "./keyed-make.ts";
 import type { IdOf, ThingKind } from "./kind.ts";
 import { attachPulsed } from "./pulse-reads.ts";
+import type { NamedThing } from "./thing-by-key.ts";
 import type { WorkspaceKind } from "./workspace.ts";
 
 /** Serves `Things`, `People`, `WorkspaceKindOf` and `HasWorkspaceOfKind` on `host`. */
@@ -150,6 +145,14 @@ export function thingIdFor<C extends Contract, I, F>(
 ): IdOf<ThingKind<C, I, F>> {
 	// A thing of `Kind` kept under `key`: one of its things.
 	return derivedId(pi, Kind.name, key) as IdOf<ThingKind<C, I, F>>;
+}
+
+/**
+ * The id of keyed thing `named` (`namedThing`'s read of a thing named by key in a config file) in the Pi whose id is
+ * `pi` (`Things.pi`), made or not: `thingIdFor`'s derivation.
+ */
+export function keyedThingId(pi: WorkspaceId, named: Extract<NamedThing, { kind: "keyed" }>): ThingId {
+	return derivedId(pi, named.thingKind, named.key);
 }
 
 /**

@@ -31,9 +31,9 @@ import {
 	type Host,
 	type JsonValue,
 	type LinkRow,
+	type Makes,
 	type P4Principal,
 	type PersonId,
-	type PiPersonRow,
 	type PluginFacet,
 	type Preference,
 	Server,
@@ -59,6 +59,7 @@ import { type PageEngines, pageEngines } from "../../../../web/engines.ts";
 import { pageFacet } from "../../../../web/page-facet.ts";
 import { WEB_MODULES } from "../../../../web/web-modules.ts";
 import { CodeTokenizerContext } from "../../web/code-colors.ts";
+import { PageCommandScope } from "../../web/command-scope.ts";
 import { heldStoreOf } from "../../web/held-store.ts";
 import type { HistoryWindow } from "../../web/page-history.ts";
 import { startHistoryOf } from "../../web/route.ts";
@@ -69,12 +70,15 @@ import { begin, currentCase } from "../waits.ts";
 import { WARNING_LINE } from "../warning-line.ts";
 import { type StandInAnswers, type StandInCall, StandInCalls } from "./calls.ts";
 import { recordedLink, type StandInFrames } from "./frames.ts";
+import { containerKinds } from "./kinds.ts";
 import { StandInMedia } from "./media.ts";
 import {
+	type StandInAgent,
 	type StandInFacts,
 	type StandInGroup,
 	StandInModel,
 	type StandInPerson,
+	type StandInPiPerson,
 	type StandInPlace,
 	type StandInPreference,
 	type StandInSelection,
@@ -108,9 +112,11 @@ export type PageStandInsOptions = {
 	 * The Pi's people as the owners' All people lists them (`Person` shows each, and only these: the page's own person
 	 * among them to hold theirs; by default none).
 	 */
-	readonly people?: readonly PiPersonRow[];
+	readonly people?: readonly StandInPiPerson[];
 	/** The Pi's groups, each with its members (All groups, `Group`, a person's groups, the pickers; by default none). */
 	readonly groups?: readonly StandInGroup[];
+	/** The sessions' agents the agents picker offers (`AgentsPicker`, paged by 50, searched; by default none). */
+	readonly agents?: readonly StandInAgent[];
 	/**
 	 * The test's own stand-ins served beside the things layer's: a kind's objects (`standIn`), the rows of their lists
 	 * (`standInRows`), any other contract's object (a `StandIn` of the test's own: `{ serve: (host, calls) => … }`); one
@@ -167,6 +173,8 @@ export type StandInBehavior = {
 	 * not let in: out of the things list, bare in the management listing).
 	 */
 	setTicks(row: ThingOrWorkspaceId, ticks: Standing | readonly string[]): void;
+	/** What the person may make at a place (`make` granted while it offers anything), sorted as the server sorts it. */
+	setMakes(workspace: WorkspaceId, makes: Makes): void;
 	rename(row: ThingOrWorkspaceId, name: string): void;
 	addChild(parent: WorkspaceId, place: StandInPlace): void;
 	removeChild(workspace: WorkspaceId): void;
@@ -179,7 +187,7 @@ export type StandInBehavior = {
 	 * The Pi's people (All people, `Person`, the people picker; the signed-in person's own row: who `Me` says they are,
 	 * a rename or an owner made or unmade).
 	 */
-	setPiPeople(people: readonly PiPersonRow[]): void;
+	setPiPeople(people: readonly StandInPiPerson[]): void;
 	/** The Pi's groups (All groups, `Group`, a person's groups, the pickers' groups). */
 	setGroups(groups: readonly StandInGroup[]): void;
 	/** The archived places below a place, as its archive lists them. */
@@ -286,6 +294,7 @@ export async function pageStandIns(options: PageStandInsOptions, context: Contex
 			defaultApp: options.defaultApp ?? null,
 			people: options.people ?? [],
 			groups: options.groups ?? [],
+			agents: options.agents ?? [],
 		});
 		const calls = new StandInCalls(options.answers ?? NO_ANSWERS);
 		const { server, host, frames } = await hosts(
@@ -421,7 +430,7 @@ async function hosts(
 			kinds: options.kinds ?? [],
 			workspaceKinds: options.workspaceKinds ?? [],
 		});
-		servePeople(serving, model, calls);
+		servePeople(serving, model, calls, containerKinds(options.workspaceKinds ?? []));
 		for (const standIn of standIns) if (standIn.session === undefined) standIn.serve(serving, calls);
 	});
 	// A session's worker reached as the server's route reaches it (`server.ts`, `host.route(Session, …)`): the worker's
@@ -527,8 +536,8 @@ const CONNECTED = { now: () => "connected" as const, follow: () => {} };
 const NO_ANSWERS: StandInAnswers = () => undefined;
 
 /**
- * `node` as the page's content: under React's StrictMode, `host`, its `engines` (Markdown's, the code colors') and the
- * page's holds (the chrome's frame's). StrictMode renders every component twice and replays each mount (its effects run,
+ * `node` as the page's content: under React's StrictMode, `host`, its `engines` (Markdown's, the code colors'), the
+ * page-level command scope (the page's entry's) and the page's holds (the chrome's frame's). StrictMode renders every component twice and replays each mount (its effects run,
  * clean up and run again), so a write during render, a side effect run twice and an effect that doesn't clean up show
  * in the case; the renders counted stay one per commit (`renders.ts`).
  */
@@ -542,7 +551,11 @@ function page(host: Host<P4Principal>, engines: PageEngines, node: ReactNode): R
 			createElement(
 				MarkdownEnginesProvider,
 				{ engines: engines.markdown },
-				createElement(CodeTokenizerContext, { value: engines.code }, createElement(Holds), node),
+				createElement(
+					CodeTokenizerContext,
+					{ value: engines.code },
+					createElement(PageCommandScope, null, createElement(Holds), node),
+				),
 			),
 		),
 	);
@@ -569,6 +582,7 @@ function behaviorOf(
 		setFacts: (row, facts) => model.setFacts(row, facts),
 		setMark: (row, mark, value) => model.setMark(row, mark, value),
 		setTicks: (row, ticks) => model.setTicks(row, ticks),
+		setMakes: (workspace, makes) => model.setMakes(workspace, makes),
 		rename: (row, name) => model.rename(row, name),
 		addChild: (parent, place) => model.addChild(parent, place),
 		removeChild: (workspace) => model.removeChild(workspace),

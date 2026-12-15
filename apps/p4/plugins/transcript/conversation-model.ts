@@ -1,14 +1,9 @@
-// What the page holds of one conversation, shared by every part that shows it (the transcript and the composer hold
-// the same feed through `useHeld`, each with its snapshot of Read): Durable's `ConversationTranscript`, into which
-// every view value is merged (entries never change once committed, so it only grows, and a merge that adds nothing
-// keeps the previous items), its earlier pages and gaps loaded through the feed's `entries`, the conversation's spend
-// ledger (Durable's `pi.usage`, changed only by the commits that record a response), and the live slices
-// (`LiveStore`). Components subscribe to the items (a commit, a page) and the ledger, or to one live slice; nothing
-// they hear of re-renders the others. One model per held feed, kept by the facet's `ConversationModels` while the feed
-// lives; it follows the view while a part holding the feed follows it (`follow`: every part that shows the
-// conversation, through `useConversationHold`, so a part listening to its items or a live slice alone is covered).
-// Every call it makes (the watch, a page, a gap) goes through the `overlap` of the component that asked for it
-// (`useAction`; they may be out together, none waits): the model has no context of its own.
+// What the page holds of one conversation, shared by every part that shows it.
+// Entries never change once committed, so the transcript only grows, and a merge that adds nothing keeps the previous
+// items. Components subscribe to the items, the ledger or one live slice; nothing they hear of re-renders the others.
+// One model per held feed, kept while the feed lives. Every call it makes (the watch, a page, a gap) goes through the
+// `overlap` of the component that asked for it (`useAction`; they may be out together, none waits): the model has no
+// context of its own.
 
 import { type Context, reportError, withAbortSignal } from "@earendil-works/p4/v1";
 import type { EntriesPage, EntriesQuery, ImageRef } from "@earendil-works/p4/v1/sessions";
@@ -20,6 +15,7 @@ import {
 	type EntryRecord,
 	type TranscriptItem,
 } from "@earendil-works/p4/v1/web";
+import type { EntryId } from "@earendil-works/pi-durable";
 import type { UsageLedger } from "./conversation-figures.ts";
 import { LiveStore, type Schedule } from "./live-store.ts";
 import type { Gap } from "./rows.ts";
@@ -60,6 +56,7 @@ export type Run = Action["overlap"];
 
 /** One page of earlier entries or of a gap: as many as `entries` answers at most. */
 const PAGE = 100;
+const REVEAL_CONTEXT = 32;
 
 /** One held conversation (see the file's head). */
 export class ConversationModel {
@@ -71,15 +68,16 @@ export class ConversationModel {
 	/** The latest view merged: a page that completes publishes the items as of it, never its own older answer. */
 	#view: ConversationView | undefined;
 	#earlier: Earlier = "start";
+	/** A bounded read left history sparse. Closing or replacing its view does not ask for the intervening pages. */
+	#sparse = false;
 	#state: ModelState = "waiting";
 	/**
-	 * The gaps loading or whose last load failed, by their bounds (`gapKey`), not by item: a merge may hand out the same
-	 * gap as a new item (across a hole in the entries' ids), and its row asks again for each. One load per gap at a time;
-	 * a failed gap waits for `retryGap`, a press (a drawn gap would load again at once). Only gaps the items hold are
-	 * kept: one that shrank or went is dropped at the next change of the items (`#keepGapsIn`), so there are never more
-	 * than the gaps shown.
+	 * The gaps loading or whose last load failed, by item: Durable keeps a gap's item while its bounds stay, and one that
+	 * shrank is a new gap. One load per gap at a time, whatever asks (a row drawn again asks again); a failed gap waits
+	 * for `retryGap`, a press (a drawn gap would load again at once). Weak: a gap filled, shrunk or gone takes its record
+	 * along.
 	 */
-	readonly #gaps = new Map<string, GapLoad>();
+	readonly #gaps = new WeakMap<Gap, "loading" | "failed">();
 	readonly #listeners = new Set<() => void>();
 	/** How many parts follow the view now: the first starts the watch, the last one gone stops it. */
 	#followers = 0;
@@ -111,9 +109,14 @@ export class ConversationModel {
 		return this.#earlier;
 	}
 
+	/** Whether the gaps left by bounded reads need a press to load. */
+	loadGapsManually(): boolean {
+		return this.#sparse;
+	}
+
 	/** Whether `gap`'s last load failed. */
 	gapFailed(gap: Gap): boolean {
-		return this.#gaps.get(gapKey(gap))?.kind === "failed";
+		return this.#gaps.get(gap) === "failed";
 	}
 
 	/**
@@ -168,27 +171,57 @@ export class ConversationModel {
 		this.loadEarlier(run);
 	}
 
+	/** Load a contiguous window around a committed entry and merge it into the current conversation. */
+	async reveal(entry: EntryId, ctx: Context): Promise<boolean> {
+		ctx.abortSignal?.throwIfAborted();
+		if (this.#state !== "ready") return false;
+		if (holdsEntry(this.#items, entry)) return true;
+		const [older, newer] = await Promise.all([
+			this.feed.entries({ maxEntry: entry, order: "descending", limit: REVEAL_CONTEXT + 2 }, ctx),
+			this.feed.entries({ minEntry: entry, order: "ascending", limit: REVEAL_CONTEXT + 1 }, ctx),
+		]);
+		ctx.abortSignal?.throwIfAborted();
+		const view = this.#view;
+		// AgentConversation checks these records at its worker boundary, as for the ordinary page loader.
+		const previous = older.items as readonly EntryRecord[];
+		const following = newer.items as readonly EntryRecord[];
+		if (this.#state !== "ready" || view === undefined || previous.at(-1)?.id !== entry) return false;
+		// The descending page includes the target and one extra predecessor if history continues. That actual entry
+		// gives Durable the exclusive window boundary, even when IDs between adjacent entries belong to other branches.
+		const before = older.more ? previous[0]!.id : undefined;
+		const entries = [...previous.slice(before === undefined ? 0 : 1), ...following.filter((item) => item.id > entry)];
+		this.#transcript.merge({
+			conversation: view.conversation,
+			docs: view.docs,
+			...(before === undefined ? {} : { before }),
+			entries,
+		});
+		const merged = this.#transcript.merge(view);
+		this.#take(merged.items, this.#earlier === "start" ? "more" : this.#earlier, true);
+		return true;
+	}
+
 	/**
-	 * Loads the next page of `gap` through `run`: none while a load of it is out (whatever item asks), none after a
-	 * failure until `retryGap`.
+	 * Loads the next page of `gap` through `run`: none while a load of it is out (whoever asks), none after a failure
+	 * until `retryGap`, none for a gap the items no longer show (a row's effect may run after a value or a page replaced
+	 * it: Durable would load the gap it became, past that one's Retry).
 	 */
 	fillGap(gap: Gap, run: Run): void {
-		const key = gapKey(gap);
-		if (this.#gaps.has(key)) return;
-		const load: GapLoad = { kind: "loading" };
-		this.#gaps.set(key, load);
+		// One pass over the items per gap asked for: a gap loading or failed is found in the map first.
+		if (this.#gaps.has(gap) || !this.#items.includes(gap)) return;
+		this.#gaps.set(gap, "loading");
 		void run((ctx) => this.#transcript.fillGap(gap, ctx)).then((filled) => {
-			// Whether this is still the gap's load: one gone from the items meanwhile (filled by a value, shrunk) took
-			// its load along.
-			const current = this.#gaps.get(key) === load;
 			if (filled.kind === "done") {
-				if (current) this.#gaps.delete(key);
+				this.#gaps.delete(gap);
 				this.#take(this.#current(filled.value.items), this.#earlier);
 				return;
 			}
 			// A gap no longer shown records no failure: no row waits for its Retry.
-			if (!current) return;
-			this.#gaps.set(key, { kind: "failed" });
+			if (!this.#items.includes(gap)) {
+				this.#gaps.delete(gap);
+				return;
+			}
+			this.#gaps.set(gap, "failed");
 			this.#notify();
 			reportError("transcript: a gap's entries", filled.error);
 		});
@@ -197,7 +230,7 @@ export class ConversationModel {
 	/** Loads `gap` again through `run` after its load failed (the reader's Retry). */
 	retryGap(gap: Gap, run: Run): void {
 		if (!this.gapFailed(gap)) return;
-		this.#gaps.delete(gapKey(gap));
+		this.#gaps.delete(gap);
 		this.#notify();
 		this.fillGap(gap, run);
 	}
@@ -288,10 +321,7 @@ export class ConversationModel {
 		// idle slices before them (arrivals would take a call already done as a new one).
 		this.live.settle();
 		this.#state = "ready";
-		this.#keepGapsIn(merged.items);
-		this.#items = merged.items;
-		this.#earlier = earlierOf(merged.items, earlier);
-		this.#notify();
+		if (!this.#take(merged.items, earlier)) this.#notify();
 	}
 
 	/**
@@ -307,25 +337,18 @@ export class ConversationModel {
 	 * Takes the transcript's items after a merge or a load, `earlier` where loading earlier entries stands unless they
 	 * reach the start: listeners hear of a change of the items or of `earlier`. Answers whether they did.
 	 */
-	#take(items: readonly TranscriptItem[], earlier: Earlier): boolean {
+	#take(items: readonly TranscriptItem[], earlier: Earlier, bounded = false): boolean {
 		const next = earlierOf(items, earlier);
-		if (items === this.#items && next === this.#earlier) return false;
-		if (items !== this.#items) this.#keepGapsIn(items);
+		const sparse =
+			items === this.#items && !bounded
+				? this.#sparse
+				: (bounded || this.#sparse) && items.some((item) => item.kind === "gap");
+		if (items === this.#items && next === this.#earlier && sparse === this.#sparse) return false;
 		this.#items = items;
 		this.#earlier = next;
+		this.#sparse = sparse;
 		this.#notify();
 		return true;
-	}
-
-	/**
-	 * Drops the loads and failures of gaps `items` no longer hold (filled, shrunk or gone), in one pass over the items:
-	 * they stay as few as the gaps.
-	 */
-	#keepGapsIn(items: readonly TranscriptItem[]): void {
-		if (this.#gaps.size === 0) return;
-		const held = new Set<string>();
-		for (const item of items) if (item.kind === "gap") held.add(gapKey(item));
-		for (const key of this.#gaps.keys()) if (!held.has(key)) this.#gaps.delete(key);
 	}
 
 	#notify(): void {
@@ -333,12 +356,19 @@ export class ConversationModel {
 	}
 }
 
-/** A gap's load: out, or failed (until Retry). One object per load, so a late answer knows it is still the current one. */
-type GapLoad = { readonly kind: "loading" } | { readonly kind: "failed" };
-
-/** A gap's key: its bounds, the same whatever item hands them out. */
-function gapKey(gap: Gap): string {
-	return `${gap.after}/${gap.upTo}`;
+/** A lower bound in the item list: gaps sit immediately after their lower bound in ID order. */
+function holdsEntry(items: readonly TranscriptItem[], id: EntryId): boolean {
+	let low = 0;
+	let high = items.length;
+	while (low < high) {
+		const mid = Math.floor((low + high) / 2);
+		const item = items[mid]!;
+		const at = item.kind === "entry" ? item.entry.id : item.kind === "gap" ? item.after : 0;
+		if (at < id) low = mid + 1;
+		else high = mid;
+	}
+	const item = items[low];
+	return item?.kind === "entry" && item.entry.id === id;
 }
 
 /** Where loading earlier entries stands for `items`: the start reached when nothing is earlier, else `held`. */

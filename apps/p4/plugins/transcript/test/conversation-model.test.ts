@@ -10,9 +10,11 @@
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/p4/v1";
 import type { EntriesQuery } from "@earendil-works/p4/v1/sessions";
+import { ids } from "@earendil-works/p4/v1/testing";
 import { actionOverlap } from "../../../test/action-overlap.ts";
-import { collected } from "../../../test/until.ts";
+import { collected, eventually } from "../../../test/until.ts";
 import { ConversationModel, ConversationModels, type FeedRef, type Run } from "../conversation-model.ts";
 import type { Gap } from "../rows.ts";
 
@@ -74,6 +76,71 @@ const now = (flush: () => void) => {
 	return () => {};
 };
 
+it("reaches an old sparse entry in two bounded reads and leaves the tail and ordinary paging available", async () => {
+	const idsInHistory = Array.from({ length: 5_000 }, (_, i) => 3 * i + 1);
+	const known = feed(0);
+	const tail = idsInHistory.slice(-50);
+	known.state.value = sparseValue(idsInHistory.at(-51), ...tail);
+	const calls: EntriesQuery[] = [];
+	const gate = Promise.withResolvers<void>();
+	const model = new ConversationModel(
+		{
+			...known.ref,
+			entries: async (query) => {
+				calls.push(query);
+				// A stub which deliberately ignores abort, to exercise the guard at merge time.
+				if (query.minEntry === 1501 || query.maxEntry === 1501) await gate.promise;
+				const range = idsInHistory.filter(
+					(id) => id >= (query.minEntry ?? 1) && id <= (query.maxEntry ?? Infinity),
+				);
+				const shown = query.order === "ascending" ? range.slice(0, query.limit) : range.slice(-query.limit);
+				return { items: shown.map(entry), more: range.length > shown.length };
+			},
+		},
+		now,
+	);
+	const stop = model.follow(actionOverlap);
+	const held = () => model.items().flatMap((item) => (item.kind === "entry" ? [item.entry.id] : []));
+	try {
+		await eventually(
+			() => model.state(),
+			(state) => state === "ready",
+		);
+		const target = ids.entry(301);
+		assert.ok(!held().includes(target));
+		assert.equal(await model.reveal(target, BACKGROUND_CONTEXT), true);
+		assert.deepEqual(calls, [
+			{ maxEntry: target, order: "descending", limit: 34 },
+			{ minEntry: target, order: "ascending", limit: 33 },
+		]);
+		assert.equal(await model.reveal(target, BACKGROUND_CONTEXT), true);
+		assert.equal(calls.length, 2, "the current Read hold already has this entry");
+		assert.ok(held().includes(target));
+		assert.ok(model.items().some((item) => item.kind === "gap"));
+		assert.equal(held().at(-1), tail.at(-1));
+		assert.equal(model.earlier(), "more");
+		model.loadEarlier(actionOverlap);
+		await eventually(
+			() => model.earlier(),
+			(state) => state === "start",
+		);
+		assert.equal(held()[0], 1);
+		assert.equal(await model.reveal(ids.entry(302), BACKGROUND_CONTEXT), false, "an ID in a hole is unavailable");
+		const controller = new AbortController();
+		const before = model.items();
+		const stale = model.reveal(ids.entry(1501), withAbortSignal(controller.signal, BACKGROUND_CONTEXT));
+		controller.abort();
+		gate.resolve();
+		await assert.rejects(stale, { name: "AbortError" });
+		assert.equal(model.items(), before, "the cancelled request cannot publish a window");
+		const newest = idsInHistory.at(-1)! + 3;
+		known.push(sparseValue(tail.at(-1), newest));
+		assert.equal(held().at(-1), newest);
+	} finally {
+		stop();
+	}
+});
+
 /** A view of 50 entries from `start`, the one before them `before` (a hole between where another conversation's are). */
 const sparse = (before: number, start: number) => ({
 	conversation: { id: 1 },
@@ -108,6 +175,59 @@ function sparseFeed() {
 		image: async () => new Uint8Array(),
 	};
 	return { ref, out, push: (value: unknown) => listener?.(value) };
+}
+
+/** A value of entries `ids` after `before` (none: they start the conversation). */
+const sparseValue = (before: number | undefined, ...ids: number[]) => ({
+	conversation: { id: 1 },
+	entries: ids.map(entry),
+	...(before === undefined ? {} : { before }),
+	docs: {},
+});
+
+/**
+ * A followed model whose first value is entry 1 and whose later values the test pushes; its `entries` answers every id
+ * of a range (`calls`), or fails while offline (at first).
+ */
+async function pagedFeed() {
+	let listener: ((value: unknown) => void) | undefined;
+	const calls: EntriesQuery[] = [];
+	let fail = true;
+	const ref: FeedRef = {
+		view: {
+			watch: async () => ({
+				value: sparseValue(undefined, 1),
+				start: (next) => {
+					listener = (value) => void next({ kind: "value", value });
+				},
+				stop: async () => undefined,
+			}),
+		},
+		entries: async (query) => {
+			calls.push(query);
+			if (fail) throw new Error("offline");
+			const min = query.minEntry ?? 1;
+			const max = query.maxEntry ?? min;
+			const count = Math.min(query.limit, max - min + 1);
+			return { items: Array.from({ length: count }, (_, i) => entry(min + i)), more: max - min + 1 > count };
+		},
+		image: async () => new Uint8Array(),
+	};
+	const model = new ConversationModel(ref, now);
+	const stop = model.follow(actionOverlap);
+	await settle();
+	return {
+		model,
+		calls,
+		stop,
+		push: (value: unknown) => listener?.(value),
+		online: () => {
+			fail = false;
+		},
+		offline: () => {
+			fail = true;
+		},
+	};
 }
 
 /** The model's gap. */
@@ -256,10 +376,10 @@ describe("the conversation's model, when a page and a value race", () => {
 });
 
 describe("the conversation's model, when a load fails", () => {
-	// Astra, milestone 5: across a hole in the entries' ids (104 belongs to another conversation), a merge hands out the
-	// same gap as a new item; its failure was kept by item, so the drawn gap asked again without Retry.
+	// Across a hole in the ids (104 belongs to another conversation) a merge that leaves a gap's bounds keeps its item
+	// (Durable, spec 9.3), so a failed gap waits for Retry after a page or a value.
 	for (const next of ["an earlier page", "a value"] as const) {
-		it(`a failed gap still waits for Retry after ${next} hands it out anew`, async () => {
+		it(`a failed gap across a hole in the ids still waits for Retry after ${next}`, async () => {
 			let push: ((value: unknown) => void) | undefined;
 			let asks = 0;
 			const ref: FeedRef = {
@@ -295,8 +415,9 @@ describe("the conversation's model, when a load fails", () => {
 			else push?.({ ...sparse(103, 105), docs: { "pi.live": {} } });
 			await settle();
 			const again = gap();
+			assert.equal(again, first, "the merge keeps the gap's item");
 			assert.ok(again?.kind === "gap");
-			assert.equal(model.gapFailed(again), true, "the gap's failure is kept by its bounds");
+			assert.equal(model.gapFailed(again), true, "the gap's failure is kept");
 			model.fillGap(again, actionOverlap);
 			await settle();
 			assert.equal(asks, 1, "no ask without Retry");
@@ -307,9 +428,9 @@ describe("the conversation's model, when a load fails", () => {
 		});
 	}
 
-	// Astra, final round: each value handing out the gap anew while its load was out made its row ask again, and the one
-	// shared load's failure was recorded, told and reported once per ask.
-	it("a gap handed out anew while its load is out loads once; its failure is recorded, told and reported once", async (t) => {
+	// A row drawn again asks again while the gap's load is out: the one load's failure is recorded, told and reported
+	// once.
+	it("a gap asked for again while its load is out loads once; its failure is recorded, told and reported once", async (t) => {
 		const reports = t.mock.method(console, "error", () => {});
 		const { ref, push, out } = sparseFeed();
 		const model = new ConversationModel(ref, now);
@@ -321,20 +442,16 @@ describe("the conversation's model, when a load fails", () => {
 			runs++;
 			return actionOverlap(call);
 		};
-		let asked = 0;
-		let last: Gap | undefined;
+		push(sparse(103, 105));
+		await settle();
+		const gap = gapOf(model);
 		for (let step = 0; step < 6; step++) {
+			// Values that keep the gap (a token), and its row drawn again, which asks again.
 			push({ ...sparse(103, 105), docs: { "pi.live": { step } } });
 			await settle();
-			// As the gap's row does, once for each new item.
-			const next = gapOf(model);
-			if (next !== last) {
-				asked++;
-				model.fillGap(next, run);
-			}
-			last = next;
+			assert.equal(gapOf(model), gap, "the values keep the gap's item");
+			model.fillGap(gap, run);
 		}
-		assert.equal(asked, 6, "each value handed out the gap anew");
 		let notices = 0;
 		model.subscribe(() => notices++);
 		out.reject(new Error("gap down"));
@@ -374,6 +491,69 @@ describe("the conversation's model, when a load fails", () => {
 		await settle();
 		assert.equal(model.gapFailed(gap), false, "no failure kept for a gap no longer shown");
 		assert.equal(gapReports(reports), 0, "none reported");
+		stop();
+	});
+
+	it("one run of missing entries is one gap: one load, one Retry", async (t) => {
+		t.mock.method(console, "error", () => {});
+		const { model, calls, push, stop } = await pagedFeed();
+		// Two empty values, each past the newest entry: the entries up to 3 are missing.
+		push(sparseValue(2));
+		push(sparseValue(3));
+		await settle();
+		for (let round = 0; round < 2; round++) {
+			for (const item of model.items()) if (item.kind === "gap") model.fillGap(item, actionOverlap);
+			await settle();
+		}
+		const gaps = model.items().filter((item) => item.kind === "gap");
+		assert.equal(gaps.length, 1, "one gap");
+		assert.equal(gaps.filter((gap) => model.gapFailed(gap)).length, 1, "one Retry");
+		assert.equal(calls.length, 1, "one request");
+		stop();
+	});
+
+	it("a row's late ask for a gap a value replaced loads nothing: the gap it became waits for its Retry", async (t) => {
+		const reports = t.mock.method(console, "error", () => {});
+		const { model, calls, push, stop } = await pagedFeed();
+		push(sparseValue(202, 203));
+		await settle();
+		const stale = gapOf(model);
+		// A wider value: the gap ends at 152 now.
+		push(sparseValue(152, ...Array.from({ length: 51 }, (_, i) => 153 + i)));
+		await settle();
+		const active = gapOf(model);
+		model.fillGap(active, actionOverlap);
+		await settle();
+		assert.equal(model.gapFailed(active), true);
+		model.fillGap(stale, actionOverlap);
+		await settle();
+		assert.equal(calls.length, 1, "the gap it became asks only after Retry");
+		assert.equal(model.gapFailed(stale), false, "no failure for the gap no longer shown");
+		assert.equal(gapReports(reports), 1);
+		stop();
+	});
+
+	it("a row's late ask for a gap a page replaced, beside the current gap's ask: one request, one failure", async (t) => {
+		const reports = t.mock.method(console, "error", () => {});
+		const { model, calls, push, stop, online, offline } = await pagedFeed();
+		push(sparseValue(202, 203));
+		await settle();
+		const stale = gapOf(model);
+		online();
+		model.fillGap(stale, actionOverlap);
+		await settle();
+		// The first page (2 to 101) came: the gap starts after 101 now.
+		const active = gapOf(model);
+		assert.notEqual(active, stale);
+		offline();
+		const before = calls.length;
+		model.fillGap(stale, actionOverlap);
+		model.fillGap(active, actionOverlap);
+		await settle();
+		assert.equal(calls.length - before, 1, "one request");
+		assert.equal(gapReports(reports), 1, "one failure reported");
+		assert.equal(model.gapFailed(stale), false);
+		assert.equal(model.gapFailed(active), true);
 		stop();
 	});
 

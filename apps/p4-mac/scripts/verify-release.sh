@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/bash
 # Checks what a release ships as Gatekeeper sees it (ERNDL-1089): the stapled app and the stapled DMG made from it,
 # both notarized for the team DEVELOPMENT_TEAM names. CI's verify job runs it next to smoke-app.sh, which checks every
 # signature inside the app and runs its Pi. Nothing of the release runs here.
@@ -14,6 +14,7 @@
 #
 #   DEVELOPMENT_TEAM=<team> ./scripts/verify-release.sh <Pi.app> <Pi.dmg>
 set -euo pipefail
+unset CDPATH
 usage="usage: DEVELOPMENT_TEAM=<team> verify-release.sh <Pi.app> <Pi.dmg>"
 [ $# = 2 ] || {
 	echo "$usage" >&2
