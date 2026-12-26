@@ -78,11 +78,13 @@ source's line ranges, its "Don't copy" what not to copy; header history (issue k
 
 ### The agent: a kind's tools, a harness part, prompt sections, hooks
 - **Docs:** core, `harness.md`; about 44k.
-- **Recipes:** "I want an agent tool for my kind", "I want to put text in the agent's prompt", "I want to test an agent
-  tool"; for hooks "I want a gate on my kind's tool", "I want a person to approve an agent's tool call". No kind yet:
-  copy `docs/recipes/rc-tally/`.
+- **Recipes:** "I want to give agents tools" (start here), "I want an agent tool for my kind", "I want to put text in
+  the agent's prompt", "I want to test an agent tool"; for hooks "I want a gate on my kind's tool", "I want a person
+  to approve an agent's tool call". No kind yet: copy `docs/recipes/rc-dice/` (tools alone) or
+  `docs/recipes/rc-tally/` (tools over a kind).
 - **target-api:** §6 with "Code mode", only to look up what `harness.md` leaves open.
-- **Source:** an acting kind's tools: `plugins/markdown-documents/worker.ts`, `plugins/sessions/tools.ts`; a shaping part:
+- **Source:** a set of tools: `plugins/docs/worker.ts`; one over a kind's things:
+  `plugins/markdown-documents/worker.ts`; a settings kind's own tools: `plugins/sessions/tools.ts`; a shaping part:
   `plugins/tools/worker.ts` (and its acting tools, `agent-tools.ts`); a prompt section alone:
   `plugins/prompt/worker.ts`; files read through the request's environment: `plugins/prompt/project-context.ts`;
   `plugins/harness/compose.ts`, `again-when.ts`, `installed-tool.ts` (`harness.md` "Reference code").
@@ -129,7 +131,7 @@ source's line ranges, its "Don't copy" what not to copy; header history (issue k
 - **Skip:** `things.md`, `base.md`, `harness.md`; Durable.
 
 ### A plugin in its own repository (outside Pi Roam's checkout, shared on npm)
-- **Docs:** `writing-plugins.md` (about 3.6k), then the row above for what the plugin does; core where it sends you.
+- **Docs:** `writing-plugins.md` (about 4.9k), then the row above for what the plugin does; core where it sends you.
 - **Recipes:** "I want the smallest plugin: a counter" (the starter `pi-roam plugin new` writes, renamed).
 - **Source:** `docs/recipes/rc-counter/`; `config/` (the tsconfig and Biome bases); `src/api/v1/testing-register.ts`
   (the tests' hook); `examples/hello` (the scaffold's output, `npm run examples:write`).
@@ -194,7 +196,7 @@ The task's path above, `process.md` "Review", the diff and its commit messages; 
 | `apps.md` | 8.4k | apps, the frame, settings, switching apps |
 | `ui-extension-points.md` | 4.5k | every page-side token a plugin replaces, registry it adds to and hook it reads, by area, with recipes |
 | `recipes.md` | 44k | task-first checked code, by heading |
-| `writing-plugins.md` | 3.6k | a plugin in its own repository: make, check, test, configure, share |
+| `writing-plugins.md` | 4.9k | a plugin in its own repository: make, check, test, configure, share |
 | `target-api.md` | 209k | the decided design, by section; "(ERNDL-…, planned)" marks the unbuilt |
 | `things-decisions.md` | 97k | why the things layer is as it is, by item number |
 | `radius-sharing.md` | 6.7k | sharing a Pi through Radius: links at its Radius address, Radius accounts, the access report |
